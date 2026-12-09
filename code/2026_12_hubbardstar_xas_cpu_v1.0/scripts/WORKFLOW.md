@@ -28,6 +28,8 @@ The star bath is not an exact reproduction of the paper's continued-fraction cha
   This single script contains CLI validation, model reading, core-hole shifts,
   CV input construction and folder/batch generation.
 - `scripts/post_process/xas_process.py`: extract per-frequency XAS overlaps and spectral intensity.
+- `scripts/plots/plot_lattice_g.py`: plot real and imaginary lattice-G components
+  from one three-column file; see [plots/README.md](plots/README.md).
 - `scripts/build/`: build notes; no assumed cluster build commands.
 - Regression tests are retained outside this scripts-only snapshot, under
   `../2026_12_hubbardstar_xas/tests/` relative to the version root.

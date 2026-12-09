@@ -11,46 +11,18 @@ from pathlib import Path
 # Paths and Cincuenta executables
 # ---------------------------------------------------------------------------
 
-# Resolve relative defaults from this file, never from the invoking shell's cwd.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-
-def workflow_path(value):
-    """Anchor relative configuration paths to the folder containing scripts/."""
-    path = Path(value).expanduser()
-    return (path if path.is_absolute() else PROJECT_ROOT/path).resolve()
-
-
-RUNS_DIR = workflow_path(os.environ.get('RUNS_DIR', '.'))
-# Cluster checkout under the research project; external checkout used on the Mac.
-# Both locations are relative to PROJECT_ROOT, with no machine-specific prefix.
-SOLVER_ROOT_CANDIDATES = ('../../data/dmrgpp', '../../../../Codes/dmrgpp_cincuenta')
-if os.environ.get('DMRGPP_ROOT'):
-    DMRGPP_ROOT = workflow_path(os.environ['DMRGPP_ROOT'])
-else:
-    DMRGPP_ROOT = next(
-        (workflow_path(path) for path in SOLVER_ROOT_CANDIDATES if workflow_path(path).is_dir()),
-        workflow_path(SOLVER_ROOT_CANDIDATES[0]),
-    )
-
-
-def first_available(paths):
-    """Prefer an existing build; retain the first candidate for useful errors."""
-    return next((path for path in paths if path.is_file()), paths[0])
-
-
-# NERSC profiles select only the designated CPU/MPI installation/build, not the
-# generic local build that may have been compiled without MPI.
+RUNS_DIR = Path(os.environ.get('RUNS_DIR', PROJECT_ROOT)).expanduser()
+# External solver checkout: intentionally outside the research project's Git repo.
+DMRGPP_ROOT = Path(os.environ.get(
+    'DMRGPP_ROOT',
+    '/Users/qqt/Library/CloudStorage/Dropbox/ORNL/Codes/dmrgpp_cincuenta',
+)).expanduser()
 CINCUENTA_EXECUTABLES = {
-    'local': first_available([
-        DMRGPP_ROOT/'build/cincuenta/src/cincuenta',
-        DMRGPP_ROOT/'installdir_cpu_cincuenta/bin/cincuenta',
-    ]),
+    'local': DMRGPP_ROOT/'build/cincuenta/src/cincuenta',
+    # Configure explicitly: no assumed Frontier/NERSC executable or modules.
     'cluster': None,
-    'nersc': first_available([
-        DMRGPP_ROOT/'installdir_cpu_cincuenta/bin/cincuenta',
-        DMRGPP_ROOT/'build_perlmutter_cpu_threads_cincuenta/cincuenta/src/cincuenta',
-    ]),
+    'nersc': os.environ.get('NERSC_CINCUENTA_EXE'),
 }
 # ---------------------------------------------------------------------------
 # Cluster metadata — NERSC modules/resources live in common/nersc_workflow.py
@@ -65,23 +37,20 @@ CINCUENTA_PRECISION = 12
 
 # XAS correction-vector calculations use DMRG++, not the Cincuenta executable.
 # Override with DMRG_EXE or the XAS driver's --dmrg-executable option.
-DMRG_EXECUTABLE = workflow_path(os.environ.get('DMRG_EXE', first_available([
-    DMRGPP_ROOT/'build/dmrg/dmrg',
-    DMRGPP_ROOT/'installdir_cpu_cincuenta/bin/dmrg',
-])))
+DMRG_EXECUTABLE = Path(os.environ.get(
+    'DMRG_EXE', DMRGPP_ROOT/'build/dmrg/dmrg'
+)).expanduser()
 DMRG_PRECISION = 12
-NERSC_DMRG_EXECUTABLE = first_available([
-    DMRGPP_ROOT/'installdir_cpu_cincuenta/bin/dmrg',
-    DMRGPP_ROOT/'build_perlmutter_cpu_threads_cincuenta/dmrg/dmrg',
-])
+NERSC_DMRG_EXECUTABLE = os.environ.get('NERSC_DMRG_EXE')
 
 
 def dmrg_executable_for(cluster, override=None):
     configured = override or os.environ.get('DMRG_EXE')
     if not configured:
-        configured = (os.environ.get('NERSC_DMRG_EXE') or NERSC_DMRG_EXECUTABLE
-                      if cluster == 'nersc' else DMRG_EXECUTABLE)
-    return workflow_path(configured)
+        configured = NERSC_DMRG_EXECUTABLE if cluster == 'nersc' else DMRG_EXECUTABLE
+    if not configured:
+        raise ValueError('Set NERSC_DMRG_EXE or --dmrg-executable for the NERSC DMRG++ build')
+    return Path(configured).expanduser()
 
 
 # ---------------------------------------------------------------------------
@@ -89,21 +58,12 @@ def dmrg_executable_for(cluster, override=None):
 # ---------------------------------------------------------------------------
 
 def executable_for(cluster):
-    configured = os.environ.get('CINCUENTA_EXE')
-    if not configured and cluster == 'nersc':
-        configured = os.environ.get('NERSC_CINCUENTA_EXE')
-    configured = configured or CINCUENTA_EXECUTABLES[cluster]
+    configured = os.environ.get('CINCUENTA_EXE') or CINCUENTA_EXECUTABLES[cluster]
     if not configured:
         raise ValueError(f'Configure CINCUENTA_EXECUTABLES[{cluster!r}] or CINCUENTA_EXE')
-    path = workflow_path(configured)
-    if not path.is_file():
-        raise FileNotFoundError(
-            f'Cincuenta executable not found: {path}. Select --cluster nersc for the '
-            'CPU/MPI build, or set DMRGPP_ROOT / CINCUENTA_EXE relative to the workflow root. '
-            'Check for stale executable environment overrides.'
-        )
-    if not os.access(path, os.X_OK):
-        raise ValueError(f'Cincuenta file is not executable: {path}')
+    path = Path(configured).expanduser().resolve(strict=True)
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise ValueError(f'Cincuenta executable is not an executable file: {path}')
     return path
 
 
@@ -122,7 +82,7 @@ def create_run(parent, name, text, parameters, cluster='local'):
     allocated directory if a write/link fails. The configured binary is untouched.
     """
     executable = executable_for(cluster)
-    parent = workflow_path(parent)
+    parent = Path(parent).expanduser().resolve()
     parent.mkdir(parents=True, exist_ok=True)
     base = f'{name}_{timestamp()}'
     for suffix in range(10000):
