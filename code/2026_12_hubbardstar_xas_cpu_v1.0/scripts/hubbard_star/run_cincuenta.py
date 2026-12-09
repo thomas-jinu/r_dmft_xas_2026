@@ -9,7 +9,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -99,6 +101,19 @@ def git_value(executable, *args):
 # Execution — explicit invocation only
 # ---------------------------------------------------------------------------
 
+def check_bandwidth(input_file, metadata):
+    """Reject an old W=2 input rather than silently mixing unit conventions."""
+    match = re.search(
+        r'^\s*LatticeGf\s*=\s*"?energy\s*,\s*semicircular\s*,\s*([-+0-9.eE]+)',
+        input_file.read_text(), re.MULTILINE,
+    )
+    if not match or not math.isclose(float(match[1]), 1.0):
+        raise ValueError('This CPU workflow expects full bandwidth W=1. Regenerate a consistent input/bath; do not change only LatticeGf in an old run.')
+    declared = metadata.get('energy_convention', {}).get('full_bandwidth', 1.0)
+    if not math.isclose(float(declared), 1.0):
+        raise ValueError('Manifest bandwidth is not W=1; refusing inconsistent units')
+
+
 def run(run_dir, ranks):
     run_dir = Path(run_dir).resolve()
     metadata = json.loads((run_dir / 'manifest.json').read_text())
@@ -108,6 +123,7 @@ def run(run_dir, ranks):
     input_file = run_dir / 'input.ain'
     if not input_file.is_file():
         raise FileNotFoundError(input_file)
+    check_bandwidth(input_file, metadata)
 
     environment = dict(os.environ)
     for key in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
@@ -128,6 +144,8 @@ def run(run_dir, ranks):
         fields = {
             'case': run_dir.name,
             'ranks': ranks,
+            'full_bandwidth': 1.0,
+            'energy_unit': 'W',
             'utc_start': utc_now(),
             'hostname': socket.gethostname(),
             'repo_root': git_value(executable, 'rev-parse', '--show-toplevel'),

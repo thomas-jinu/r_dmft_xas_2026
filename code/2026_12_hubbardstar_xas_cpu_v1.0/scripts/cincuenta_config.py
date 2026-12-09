@@ -8,6 +8,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
+# Energy convention — Lu et al. / Haverkort (2014), Figure 2
+# ---------------------------------------------------------------------------
+
+FULL_BANDWIDTH = 1.0
+HALF_BANDWIDTH = FULL_BANDWIDTH / 2
+BETHE_HOPPING = FULL_BANDWIDTH / 4
+FIGURE2_ETA_SMALL = 0.005 * FULL_BANDWIDTH  # FWHM=0.01 W, top row.
+FIGURE2_ETA_LARGE = 0.05 * FULL_BANDWIDTH   # FWHM=0.1 W, bottom row.
+DEFAULT_REAL_AXIS_ETA = FIGURE2_ETA_LARGE
+ENERGY_CONVENTION = {
+    'energy_unit': 'full noninteracting bandwidth W',
+    'full_bandwidth': FULL_BANDWIDTH,
+    'half_bandwidth': HALF_BANDWIDTH,
+    'bethe_hopping': BETHE_HOPPING,
+    'broadening_parameter': 'Lorentzian HWHM eta; FWHM=2*eta',
+}
+
+# ---------------------------------------------------------------------------
 # Paths and Cincuenta executables
 # ---------------------------------------------------------------------------
 
@@ -106,7 +124,7 @@ def create_run(parent, name, text, parameters, cluster='local'):
         manifest = dict(created_utc=datetime.now(UTC).isoformat(), cluster=cluster,
                         executable=str(executable), precision=CINCUENTA_PRECISION,
                         cluster_settings=CLUSTER_SETTINGS[cluster], parameters=parameters,
-                        status='generated_only')
+                        status='generated_only', energy_convention=dict(ENERGY_CONVENTION))
         (run / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     except BaseException:
         shutil.rmtree(run)

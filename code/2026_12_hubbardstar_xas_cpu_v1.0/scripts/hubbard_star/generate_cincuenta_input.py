@@ -17,7 +17,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from cincuenta_config import RUNS_DIR, create_run  # noqa: E402
+from cincuenta_config import (  # noqa: E402
+    DEFAULT_REAL_AXIS_ETA, FULL_BANDWIDTH, RUNS_DIR, create_run,
+)
 from common.nersc_workflow import (  # noqa: E402
     add_batch_arguments, submit_batch, validate_batch_args, write_dmft_batch,
 )
@@ -25,9 +27,6 @@ from common.nersc_workflow import (  # noqa: E402
 # ---------------------------------------------------------------------------
 # Suggested defaults — independent of bath size, not presets
 # ---------------------------------------------------------------------------
-
-FULL_BANDWIDTH = 1.0  # Bethe D=W/2 and t=W/4; all input energies use W as the unit.
-
 
 def defaults(nb=11, u=1.25):
     """Editable suggestions only; changing Nb does not select other settings."""
@@ -60,13 +59,13 @@ def defaults(nb=11, u=1.25):
         "OmegaBegin": -2.0,
         "OmegaTotal": 257,
         "OmegaStep": 0.015625,
-        "OmegaDelta": 0.04,
+        "OmegaDelta": DEFAULT_REAL_AXIS_ETA,
         "TridiagSteps": 300,
         "TridiagEps": 1e-9,
         "TruncationTolerance": "1e-10,100",
         "CorrectionVectorEta": 0.0,
         "GsWeight": 0.1,
-        "BathEnergyMax": 0.5,
+        "BathEnergyMax": FULL_BANDWIDTH / 2,
     }
 
 
@@ -209,7 +208,7 @@ PARAMETER_HELP = {
     "FicticiousBeta": "Fictitious inverse temperature in inverse-W units: omega_n=(2n+1)*pi/beta. Positive; default 128 preserves the old grid relative to bandwidth. Not a finite-temperature DMRG calculation.",
     "Matsubaras": "Number of positive Matsubara frequencies used in the DMFT fit. The output grid also contains their negative partners. Positive integer.",
     "DmftNumberOfIterations": "Maximum number of DMFT self-consistency iterations. A positive limit, not a guarantee of convergence.",
-    "DmftTolerance": "Positive stopping tolerance for Cincuenta's DMFT self-consistency error. Smaller values demand closer self-consistency.",
+    "DmftTolerance": "Positive stopping threshold for the mean-squared self-energy change, in W^2 units. Not an RMS or relative error. This numerical choice is not a Figure 2 ED setting.",
     "InfiniteLoopKeptStates": "Number of states kept during DMRG infinite-system initialization. Positive integer; distinct from finite-sweep states.",
     "GsSweeps": "Number of finite-loop entries for the ground-state solve. Each generated entry uses @auto length and flag 0. Positive integer.",
     "GsKeptStates": "Number of DMRG states kept in each ground-state finite-loop entry. Larger values typically increase accuracy, memory and cost.",

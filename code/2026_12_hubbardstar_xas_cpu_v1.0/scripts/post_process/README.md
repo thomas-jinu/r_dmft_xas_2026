@@ -25,6 +25,14 @@ scalar divided by pi. In complex arithmetic P2 holds the complex response and
 intensity is `-Im(overlap)/pi`. Auto mode uses the input's `usecomplex` option;
 `--mode real|complex` explicitly overrides it for unusual builds.
 
+New source runs use full-bandwidth W=1 units. Saved source energy conventions
+are carried into the diagnostics JSON; unavailable historical units are marked
+unknown. This postprocessor does not rescale archived tables.
+
+The XAS response is normalized with 1/pi by definition. This is distinct from
+Lu–Haverkort Figure 2, which plots the equilibrium -Im G_imp without 1/pi; do not
+use XAS output for that comparison.
+
 No absolute value, negative-value clipping, spin factor, dipole prefactor,
 threshold alignment or energy offset is applied. This is one reported operator
 channel, not automatically a spin-summed or absolutely normalized absorption.

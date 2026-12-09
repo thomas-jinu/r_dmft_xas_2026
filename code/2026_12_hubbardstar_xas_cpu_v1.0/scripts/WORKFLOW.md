@@ -28,8 +28,9 @@ The star bath is not an exact reproduction of the paper's continued-fraction cha
   This single script contains CLI validation, model reading, core-hole shifts,
   CV input construction and folder/batch generation.
 - `scripts/post_process/xas_process.py`: extract per-frequency XAS overlaps and spectral intensity.
-- `scripts/plots/plot_lattice_g.ipynb`: display real and imaginary lattice-G
-  components inline, without saving images; see [plots/README.md](plots/README.md).
+- `scripts/plots/plot_lattice_g.ipynb`: display Re G and -Im G inline in full-bandwidth
+  units; defaults to real-frequency impurity data for Figure 2 and labels standard
+  filenames automatically. No images are saved; see [plots/README.md](plots/README.md).
 - `scripts/build/`: build notes; no assumed cluster build commands.
 - Regression tests are retained outside this scripts-only snapshot, under
   `../2026_12_hubbardstar_xas/tests/` relative to the version root.
@@ -180,9 +181,14 @@ this workflow uses DMRG and Matsubara bath fitting. Match physics/units and chec
 numerical convergence; identical bath count alone does not reproduce their method.
 
 New DMFT inputs use `LatticeGf="energy,semicircular,1"`. Suggested defaults are
-beta=128, bath-energy maximum 0.5, real grid -2 to +2 with 257 points, and eta=0.04.
-The default eta is not either Figure 2 value: select 0.005 or 0.05 explicitly.
+beta=128, bath-energy maximum 0.5, real grid -2 to +2 with 257 points, and eta=0.05.
+The default eta matches Figure 2's bottom row (FWHM=0.1). Select 0.005 for the top
+row (FWHM=0.01), and use a sufficiently fine frequency grid.
 User-entered U, frequencies, Q and broadening are never automatically rescaled.
+The shared convention is declared in `scripts/cincuenta_config.py` and saved in
+new manifests. The DMFT launcher rejects W=2 inputs rather than silently mixing
+conventions. XAS preserves the source Hamiltonian and rejects a known W=2 source;
+if old metadata is unavailable its units are recorded as unverified.
 `DmftTolerance` remains 1e-6. Historical runs and templates are unchanged; do not
 mix their old W=2 values with new W=1 values without converting units.
 

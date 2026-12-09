@@ -5,8 +5,8 @@ From the workflow root:
 ```bash
 python3 scripts/hubbard_star/my_hubbard_star_xas_cv.py \
   /path/to/run/modelgs.hd5 /path/to/run/testout.ain \
-  -4 0.0625 129 \
-  --eta 0.1 --core-hole-potential 2 \
+  -2 0.03125 129 \
+  --eta 0.05 --core-hole-potential 1 \
   --finite-loops-cv 25 --kept-states 1000
 ```
 
@@ -18,7 +18,10 @@ Positional order:
 4. Positive frequency increment.
 5. Number of frequencies, including the first point.
 
-The endpoint is `begin + (steps-1)*increment`; the example covers -4 to +4.
+The endpoint is `begin + (steps-1)*increment`; the example covers -2 to +2 in W=1
+units. All energies, Q and eta are entered in full-bandwidth units. Eta is a
+Lorentzian half-width, so the default 0.05 means FWHM=0.1. This XAS model is not
+part of Lu–Haverkort Figure 2; only its energy convention is shared.
 `--help` explains all options and displays optional defaults. No repeated prompts.
 
 `testout.ain` supplies the actual site count, geometry, hopping connectors,

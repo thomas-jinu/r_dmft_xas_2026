@@ -3,7 +3,7 @@
 Supply values in one command, without prompts:
 
 ```bash
-python3 scripts/hubbard_star/generate_cincuenta_input.py 11 2.5 \
+python3 scripts/hubbard_star/generate_cincuenta_input.py 3,11,31 1.25 \
     --matsubaras 64 --gs-kept-states 300 --cv-kept-states 300
 ```
 

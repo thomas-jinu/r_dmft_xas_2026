@@ -106,6 +106,7 @@ def process(folder, output=None, site=0, mode='auto', allow_incomplete=False):
         raise ValueError(f'No step_* directories in {folder}')
     rows, failures = [], []
     metadata_path = folder/'manifest.json'
+    metadata = {}
     expected_steps = None
     if metadata_path.is_file():
         metadata = json.loads(metadata_path.read_text())
@@ -142,6 +143,8 @@ def process(folder, output=None, site=0, mode='auto', allow_incomplete=False):
         writer.writerows(rows)
     summary = dict(source=str(folder), selected_site=site, complete=not failures,
                    NumberOfBathPoints=nb, HubbardU=interaction, output_tag=tag,
+                   energy_convention=metadata.get('energy_convention', {
+                       'full_bandwidth': None, 'energy_unit': 'unknown for this archived input'}),
                    expected_steps=expected_steps if expected_steps is not None else len(steps),
                    extracted_steps=len(rows), failures=failures,
                    negative_intensity_points=sum(row['intensity'] < -1e-10 for row in rows),

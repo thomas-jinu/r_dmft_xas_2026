@@ -4,7 +4,8 @@
 
 New DMFT inputs now use full bandwidth W=1, D=0.5, t=0.25. Initialization is
 normalized on the expanded bath to sum(V_i^2)=1/16. Suggested beta is 128,
-bath-energy maximum 0.5, real grid -2 to +2, and real broadening 0.04. Explicit
+bath-energy maximum 0.5, real grid -2 to +2, and real half-width eta=0.05
+(Figure 2 bottom row; FWHM=0.1). Explicit
 U/frequency/broadening inputs are not automatically rescaled. DmftTolerance stays
 1e-6. Existing W=2 runs and archived fixtures were not altered.
 
@@ -15,7 +16,14 @@ Checks after this change:
   hybridization normalization and unchanged explicitly supplied U.
 - Three-folder generation with NERSC batch files using a fake executable;
   no solver execution or sbatch submission.
-- 19 unchanged XAS, extraction and NERSC queue/batch regression tests passed.
+- 29 applicable generation, launcher, XAS, extraction and NERSC queue/batch
+  regression tests passed. Four historical W=2/default-value assertions were
+  excluded, not silently treated as passing under new units.
+- Known W=2 DMFT inputs and XAS sources are rejected; new manifests record W=1,
+  D=0.5 and t=0.25. Three-folder CLI generation with beta=256/Matsubaras=256 was checked.
+- Notebook tests displayed equivalent W=2 and W=1 real-axis tables identically
+  using omega/W and W*G, with -Im G and no 1/pi. Verified real-axis filename
+  detection, unchanged source data and no saved images.
 
 The 33-test results below predate the W=1 change. Archived W=2 normalization,
 reference-bath and default-value assertions need rescaling before rerunning that

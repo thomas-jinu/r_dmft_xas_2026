@@ -24,7 +24,10 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from cincuenta_config import DMRG_PRECISION, dmrg_executable_for  # noqa: E402
+from cincuenta_config import (  # noqa: E402
+    DEFAULT_REAL_AXIS_ETA, DMRG_PRECISION, ENERGY_CONVENTION, FULL_BANDWIDTH,
+    dmrg_executable_for,
+)
 from common.nersc_workflow import (  # noqa: E402
     add_batch_arguments, submit_batch, validate_batch_args, write_xas_batch,
 )
@@ -42,12 +45,13 @@ def parse_args_input(argv=None):
     )
     parser.add_argument('gs_filename', type=Path, help='DMFT ground-state .hd5 checkpoint; XAS is created beside it')
     parser.add_argument('testout_filename', type=Path, help='matching testout.ain containing final hoppings, onsite energies, interaction and spin sectors')
-    parser.add_argument('omega_begin', type=float, help='first unshifted CV frequency, in model energy units')
+    parser.add_argument('omega_begin', type=float, help='first unshifted CV frequency in W=1 units; no core-level energy offset')
     parser.add_argument('omega_step', type=float, help='positive frequency spacing; endpoint = begin+(steps-1)*step')
     parser.add_argument('omega_steps', type=int, help='positive number of frequency points')
-    parser.add_argument('--eta', type=float, default=0.1, help='positive correction-vector broadening')
+    parser.add_argument('--eta', type=float, default=DEFAULT_REAL_AXIS_ETA,
+                        help='positive Lorentzian HWHM in W=1 units; FWHM=2*eta')
     parser.add_argument('--core-hole-potential', type=float, default=0.0,
-                        help='attractive strength Q>=0: subtract Q from both impurity spin onsite energies; 0 disables it')
+                        help='attractive strength Q>=0 in W=1 units: subtract Q from both impurity spin onsite energies; 0 disables it')
     parser.add_argument('--finite-loops-cv', type=int, default=25, help='number of CV finite-loop entries')
     parser.add_argument('--kept-states', type=int, default=1000, help='states retained per CV finite-loop entry')
     parser.add_argument('--truncation-tolerance', default='1e-10,100', help='DMRG tolerance,min_states')
@@ -151,6 +155,30 @@ def load_model(testout, checkpoint=None):
 # Final-state Hamiltonian — attractive core hole on both impurity spin sectors
 # ---------------------------------------------------------------------------
 
+def source_energy_convention(testout):
+    """Check known source units; never rescale a bath/checkpoint implicitly."""
+    folder = Path(testout).expanduser().resolve().parent
+    bandwidths = []
+    manifest = folder/'manifest.json'
+    if manifest.is_file():
+        saved = json.loads(manifest.read_text()).get('energy_convention', {})
+        if saved.get('full_bandwidth') is not None:
+            bandwidths.append(float(saved['full_bandwidth']))
+    original_input = folder/'input.ain'
+    if original_input.is_file():
+        descriptor = read_assignments(original_input.read_text()).get('LatticeGf')
+        if descriptor:
+            parts = unquote(descriptor).split(',')
+            if len(parts) == 3 and parts[1].strip() == 'semicircular':
+                bandwidths.append(float(parts[2]))
+    if any(not math.isclose(width, FULL_BANDWIDTH) for width in bandwidths):
+        raise ValueError('Source DMFT units are not W=1. Do not reuse a W=2 checkpoint by relabeling or changing only its template.')
+    if bandwidths:
+        return dict(ENERGY_CONVENTION)
+    return {'full_bandwidth': None, 'energy_unit': 'unverified input-model units; W=1 required',
+            'note': 'Original DMFT bandwidth metadata unavailable; user must verify.'}
+
+
 def final_state_model(model, core_hole_potential):
     """Shift both impurity spin potentials by -Q; preserve bath and source model."""
     if not math.isfinite(core_hole_potential) or core_hole_potential < 0:
@@ -234,6 +262,7 @@ def generate(args, source_data=None):
         model, source, restart = load_model(args.testout_filename, args.gs_filename)
         source_data = (model, source, restart, None)
     model, source, restart, converged = source_data
+    convention = source_energy_convention(args.testout_filename)
     executable = args.dmrg_executable.expanduser().resolve(strict=True)
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise ValueError(f'Not an executable file: {executable}')
@@ -253,6 +282,7 @@ def generate(args, source_data=None):
         nb, interaction = physics_values(folder)
         metadata.update(
             physics=dict(NumberOfBathPoints=nb, HubbardU=interaction),
+            energy_convention=convention,
             source_converged=converged, restart=str(restart),
             source_sha256=hashlib.sha256(source.encode()).hexdigest(),
             operator="<gs|c|P2>", precision=DMRG_PRECISION, status='generated_only',
@@ -284,6 +314,9 @@ def main(argv=None):
     print(f'Created: {folder}')
     print('Bath read from testout.ain; restart linked from the supplied .hd5.')
     print('DMFT convergence and checkpoint/model matching are the caller\'s responsibility.')
+    saved_units = json.loads((folder/'manifest.json').read_text())['energy_convention']
+    if saved_units['full_bandwidth'] is None:
+        print('WARNING: source bandwidth is unverified. Confirm the checkpoint/model uses W=1; no unit rescaling was performed.')
     if args.submit:
         submit_batch(folder/'batch_xas.slurm')
     elif args.run:

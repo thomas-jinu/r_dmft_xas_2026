@@ -31,14 +31,14 @@ with flags or `NERSC_ACCOUNT` / `NERSC_QOS`.
 ## DMFT — one MPI job
 
 ```bash
-python3 scripts/hubbard_star/generate_cincuenta_input.py 11 2.5 \
+python3 scripts/hubbard_star/generate_cincuenta_input.py 3,11,31 1.25 \
   --cluster nersc --nodes 1 --ntasks 32 --cpus-per-task 1 \
   --walltime 02:00:00 --account m5228 --qos regular \
   --submit
 ```
 
 This generates the timestamped run and `batch_dmft.slurm`, then calls `sbatch`
-from the run directory. A comma-separated bath list, e.g. `7,11,15 2.5`,
+from the run directory. A comma-separated bath list, e.g. `3,11,31 1.25`,
 creates one independent run and batch job per bath count; shared solver/resource
 options apply to all, without implicit scaling. All folders are generated before
 submission starts. If a later sbatch call fails, earlier submitted jobs are not
@@ -57,8 +57,8 @@ is not implemented here.
 ```bash
 python3 scripts/hubbard_star/my_hubbard_star_xas_cv.py \
   /path/to/RUN/modelgs.hd5 /path/to/RUN/testout.ain \
-  -4 0.0625 129 \
-  --core-hole-potential 2 --eta 0.1 \
+  -2 0.03125 129 \
+  --core-hole-potential 1 --eta 0.05 \
   --cluster nersc --nodes 2 --ntasks 32 --cpus-per-task 4 \
   --walltime 04:00:00 --account m5228 --qos regular \
   --submit
