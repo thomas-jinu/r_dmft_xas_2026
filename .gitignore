@@ -18,6 +18,7 @@ research_log.md
 !code/**/*.pbs
 !code/**/*.sh
 !code/**/*.ipynb
+!code/**/*.md
 !writing/
 !writing/**/
 !writing/markdown_notes/*.md
