@@ -1,4 +1,28 @@
-# Audit and validation — v1.0
+# Audit and validation — cpu_v1.0
+
+## Current bandwidth convention: W=1
+
+New DMFT inputs now use full bandwidth W=1, D=0.5, t=0.25. Initialization is
+normalized on the expanded bath to sum(V_i^2)=1/16. Suggested beta is 128,
+bath-energy maximum 0.5, real grid -2 to +2, and real broadening 0.04. Explicit
+U/frequency/broadening inputs are not automatically rescaled. DmftTolerance stays
+1e-6. Existing W=2 runs and archived fixtures were not altered.
+
+Checks after this change:
+
+- 54 rendered combinations: Nb=3,11,31; U=0,0.25,...,2; eta=0.005 and 0.05.
+  Verified the bandwidth descriptor, particle sectors, mirrored bath energies,
+  hybridization normalization and unchanged explicitly supplied U.
+- Three-folder generation with NERSC batch files using a fake executable;
+  no solver execution or sbatch submission.
+- 19 unchanged XAS, extraction and NERSC queue/batch regression tests passed.
+
+The 33-test results below predate the W=1 change. Archived W=2 normalization,
+reference-bath and default-value assertions need rescaling before rerunning that
+whole suite against this convention. These are generator checks, not validation
+of a converged DMRG reproduction of Figure 2.
+
+## Historical development checks
 
 This scripts-only snapshot excludes tests and results. The regression suite and
 fixtures remain in `code/2026_12_hubbardstar_xas/tests/`. It was run against the

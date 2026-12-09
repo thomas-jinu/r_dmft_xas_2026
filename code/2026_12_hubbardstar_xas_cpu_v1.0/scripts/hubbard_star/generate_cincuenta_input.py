@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Generate a centered, half-filled Cincuenta star-DMFT input from CLI values.
 
-Example: generate_cincuenta_input.py 7,11,15 2.5 --matsubaras 64 --cv-kept-states 300
+Example: generate_cincuenta_input.py 3,11,31 1.25 --matsubaras 64 --cv-kept-states 300
 No prompts or solver execution. --cluster nersc writes a batch script;
 --submit explicitly submits it. See --help for every parameter.
-Fixed: Bethe D=1, ChemicalPotential=0, impurity site 0, DMRG solver,
+Fixed: Bethe full bandwidth W=1 (D=0.5), ChemicalPotential=0, impurity site 0, DMRG solver,
 particleholesymmetric fit, equal half-filled spin sectors and reference solver flags.
 """
 from __future__ import annotations
@@ -26,7 +26,10 @@ from common.nersc_workflow import (  # noqa: E402
 # Suggested defaults — independent of bath size, not presets
 # ---------------------------------------------------------------------------
 
-def defaults(nb=11, u=2.5):
+FULL_BANDWIDTH = 1.0  # Bethe D=W/2 and t=W/4; all input energies use W as the unit.
+
+
+def defaults(nb=11, u=1.25):
     """Editable suggestions only; changing Nb does not select other settings."""
     if type(nb) is not int or nb < 3 or nb % 2 == 0:
         raise ValueError("NumberOfBathPoints must be an odd integer >=3")
@@ -34,7 +37,7 @@ def defaults(nb=11, u=2.5):
         # Model and DMFT self-consistency.
         "NumberOfBathPoints": nb,
         "HubbardU": u,
-        "FicticiousBeta": 64.0,
+        "FicticiousBeta": 128.0,
         "Matsubaras": 64,
         "DmftNumberOfIterations": 15,
         "DmftTolerance": 1e-6,
@@ -54,16 +57,16 @@ def defaults(nb=11, u=2.5):
         "MinParamsVerbose": 0,
 
         # Real-axis grid and Lanczos solver.
-        "OmegaBegin": -4.0,
+        "OmegaBegin": -2.0,
         "OmegaTotal": 257,
-        "OmegaStep": 0.03125,
-        "OmegaDelta": 0.08,
+        "OmegaStep": 0.015625,
+        "OmegaDelta": 0.04,
         "TridiagSteps": 300,
         "TridiagEps": 1e-9,
         "TruncationTolerance": "1e-10,100",
         "CorrectionVectorEta": 0.0,
         "GsWeight": 0.1,
-        "BathEnergyMax": 1.0,
+        "BathEnergyMax": 0.5,
     }
 
 
@@ -108,18 +111,19 @@ def validate(p):
 # Particle-hole-symmetric bath initialization
 # ---------------------------------------------------------------------------
 
-def bath_vector(nb, energy_max=1.0):
+def bath_vector(nb, energy_max=FULL_BANDWIDTH/2):
     """Independent V (zero-site V last), then positive energies.
 
     AndersonFunction.h expands V[0:m] twice and V[m] once, and energies
-    to (+e[0:m],0,-e[0:m]); m=(Nb-1)/2. Thus Nb*V^2=1/4.
+    to (+e[0:m],0,-e[0:m]); m=(Nb-1)/2. Thus Nb*V^2=(W/4)^2=1/16.
     """
     if type(nb) is not int or nb < 3 or nb % 2 == 0:
         raise ValueError('bath count must be odd and >=3')
     if not math.isfinite(energy_max) or energy_max <= 0:
         raise ValueError('maximum bath energy must be positive and finite')
     m = (nb - 1) // 2
-    return [1 / (2 * math.sqrt(nb))] * (m + 1) + [energy_max * i / m for i in range(1, m + 1)]
+    hybridization = FULL_BANDWIDTH / (4 * math.sqrt(nb))
+    return [hybridization] * (m + 1) + [energy_max * (i / m) for i in range(1, m + 1)]
 
 
 def label(p):
@@ -152,7 +156,8 @@ def render(p):
 FicticiousBeta={p['FicticiousBeta']:.17g};
 ChemicalPotential=0.;
 Matsubaras={p['Matsubaras']};
-LatticeGf="energy,semicircular,2";
+# Full bandwidth W=1; half-bandwidth D=0.5; Bethe hopping t=0.25.
+LatticeGf="energy,semicircular,{FULL_BANDWIDTH:g}";
 NumberOfBathPoints={p['NumberOfBathPoints']};
 DmftNumberOfIterations={p['DmftNumberOfIterations']};
 DmftTolerance={p['DmftTolerance']:.17g};
@@ -200,8 +205,8 @@ real TridiagEps={p['TridiagEps']:.17g};
 # Explanations and suggested defaults are displayed only by --help.
 PARAMETER_HELP = {
     "NumberOfBathPoints": "Number of bath sites, excluding the impurity. This workflow requires odd Nb>=3 for equal-spin half filling. Total sites = Nb+1.",
-    "HubbardU": "Repulsive on-site interaction on the impurity, in energy units where the Bethe half-bandwidth D=1. Must be nonnegative.",
-    "FicticiousBeta": "Fictitious inverse temperature defining the Matsubara grid: omega_n=(2n+1)*pi/beta. Positive; this is not a finite-temperature DMRG calculation.",
+    "HubbardU": "Repulsive impurity interaction in units of full bandwidth W=1 (D=0.5, t=0.25). Used as entered, without automatic conversion. Must be nonnegative.",
+    "FicticiousBeta": "Fictitious inverse temperature in inverse-W units: omega_n=(2n+1)*pi/beta. Positive; default 128 preserves the old grid relative to bandwidth. Not a finite-temperature DMRG calculation.",
     "Matsubaras": "Number of positive Matsubara frequencies used in the DMFT fit. The output grid also contains their negative partners. Positive integer.",
     "DmftNumberOfIterations": "Maximum number of DMFT self-consistency iterations. A positive limit, not a guarantee of convergence.",
     "DmftTolerance": "Positive stopping tolerance for Cincuenta's DMFT self-consistency error. Smaller values demand closer self-consistency.",
@@ -215,16 +220,16 @@ PARAMETER_HELP = {
     "MinParamsDelta2": "Second positive step/control parameter supplied to Cincuenta's bath-fit minimizer. Retain a tested value unless tuning the minimizer.",
     "MinParamsTolerance": "Positive convergence tolerance supplied to the bath-fit minimizer. Separate from DmftTolerance.",
     "MinParamsVerbose": "Nonnegative verbosity setting for the bath-fit minimizer; 0 suppresses its extra diagnostic output.",
-    "OmegaBegin": "First real-axis frequency, in D=1 energy units. Can be negative. Last frequency = OmegaBegin+(OmegaTotal-1)*OmegaStep.",
+    "OmegaBegin": "First real-axis frequency, in W=1 energy units. Can be negative. Last frequency = OmegaBegin+(OmegaTotal-1)*OmegaStep.",
     "OmegaTotal": "Number of real-axis frequency points. Integer >=2; includes both endpoints of the generated grid.",
-    "OmegaStep": "Positive spacing between adjacent real-axis frequencies, in D=1 energy units.",
-    "OmegaDelta": "Positive imaginary broadening on the real-frequency grid, in D=1 energy units. It smooths finite-bath spectral peaks.",
+    "OmegaStep": "Positive spacing between adjacent real-axis frequencies, in W=1 energy units.",
+    "OmegaDelta": "Positive real-axis Lorentzian half-width eta in W=1 units. For Lu Fig. 2 use 0.005 (top) or 0.05 (bottom); FWHM=2*eta.",
     "TridiagSteps": "Maximum Lanczos tridiagonalization steps supplied to the impurity solver. Positive integer.",
     "TridiagEps": "Positive Lanczos convergence tolerance. Separate from the bath-fit, DMRG truncation and DMFT tolerances.",
     "TruncationTolerance": "DMRG truncation control as tolerance,min_states (example: 1e-10,100), without quotes. Tolerance must be between 0 and 1; minimum states positive.",
     "CorrectionVectorEta": "Nonnegative CorrectionVectorEta passed to the DMRG targeting machinery. Distinct from OmegaDelta; 0 retains the existing reference convention.",
     "GsWeight": "Ground-state weight in DMRG targeting, strictly between 0 and 1. The remaining weight is available to the other targeted vectors.",
-    "BathEnergyMax": "Largest positive initial bath energy in D=1 units. Positive energies are evenly spaced up to it, then mirrored about zero. Does not change lattice bandwidth.",
+    "BathEnergyMax": "Largest positive initial bath energy in W=1 units. Positive energies are evenly spaced up to it, then mirrored about zero. Does not change lattice bandwidth.",
 }
 
 
@@ -302,7 +307,7 @@ def main():
             text = render(p)
             print('\nGenerated input preview:\n' + text)
             print('Initial bath:', bath_vector(nb, p['BathEnergyMax']))
-            print('Expanded sum(V_i^2)=1/4; energies mirrored about zero.')
+            print('W=1, D=0.5: expanded sum(V_i^2)=1/16; energies mirrored about zero.')
             print(f"Real grid ends at {p['OmegaBegin'] + (p['OmegaTotal']-1)*p['OmegaStep']:g}.")
             run_name = f"Star_Nbaths={nb}_U={p['HubbardU']:g}"
             run = create_run(args.output_dir, run_name, text, p, args.cluster)

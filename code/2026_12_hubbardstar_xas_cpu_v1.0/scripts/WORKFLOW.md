@@ -28,8 +28,8 @@ The star bath is not an exact reproduction of the paper's continued-fraction cha
   This single script contains CLI validation, model reading, core-hole shifts,
   CV input construction and folder/batch generation.
 - `scripts/post_process/xas_process.py`: extract per-frequency XAS overlaps and spectral intensity.
-- `scripts/plots/plot_lattice_g.py`: plot real and imaginary lattice-G components
-  from one three-column file; see [plots/README.md](plots/README.md).
+- `scripts/plots/plot_lattice_g.ipynb`: display real and imaginary lattice-G
+  components inline, without saving images; see [plots/README.md](plots/README.md).
 - `scripts/build/`: build notes; no assumed cluster build commands.
 - Regression tests are retained outside this scripts-only snapshot, under
   `../2026_12_hubbardstar_xas/tests/` relative to the version root.
@@ -78,7 +78,8 @@ flags use independent suggestions; changing Nb does not select a profile or
 silently change other settings. Defaults are not convergence recommendations.
 
 Physics restrictions are displayed rather than offered as misleading editable
-fields: Bethe D=1, centered ChemicalPotential=0, DMRG, impurity site zero,
+fields: Bethe full bandwidth W=1 (D=0.5, t=0.25), centered ChemicalPotential=0,
+DMRG, impurity site zero,
 particle-hole-symmetric fit, half filling and equal spin sectors. Solver options
 and GS/CV flags remain those of the reference jobs. Even bath sizes are excluded
 by this equal-spin half-filled workflow, not by a general limitation of Cincuenta.
@@ -146,18 +147,44 @@ and optional `--submit`; see [NERSC_WORKFLOW.md](NERSC_WORKFLOW.md).
 ## Bath initialization
 
 For Nb=2m+1, `InitBathVector` holds m+1 independent hybridizations followed by
-m positive energies. Defaults use V=1/(2 sqrt(Nb)), with energies i/m for i=1..m;
-`BathEnergyMax` scales the positive energies without changing the fixed D=1 lattice.
+m positive energies. For W=1, defaults use V=1/(4 sqrt(Nb)), with positive
+energies 0.5*i/m for i=1..m. `BathEnergyMax` changes the initial energy range,
+not the fixed W=1 lattice bandwidth.
 Cincuenta's `AndersonFunction.h` expands these to
 
-- hybridizations `(V[0:m+1], V[0:m])`, so `2 sum(V[0:m]^2)+V[m]^2=1/4`;
+- hybridizations `(V[0:m+1], V[0:m])`, so `2 sum(V[0:m]^2)+V[m]^2=1/16`;
 - energies `(e[0:m], 0, -e[0:m])`.
 
 Thus the star contains the zero-energy bath site and mirrored partners. The
 hybridization normalization is on the **expanded bath**, not on the independent
 input vector. Full-precision values differ from the reference's ten-digit values
-only by reference rounding. The energy normalization and hybridization sum are
+after the historical W=2 reference inputs are rescaled to W=1 (hybridizations
+and bath energies divided by two). The energy normalization and hybridization sum are
 distinct conditions; changing energies does not impose an extra sum-of-energies fit.
+
+## Lu et al. (2014), Figure 2 comparison
+
+The current comparison uses bath counts **3, 11 and 31**. They remain CLI inputs,
+not solver profiles. For example, at U/W=1.25, top-row broadening:
+
+```bash
+python3 scripts/hubbard_star/generate_cincuenta_input.py 3,11,31 1.25 \
+  --omega-delta 0.005 --cluster nersc
+```
+
+Use `--omega-delta 0.05` for the bottom-row broadening. These are Lorentzian
+half-widths (paper FWHM 0.01 and 0.1). The figure uses U=0,0.25,...,2 and plots
+`-Im G_imp(omega)`, without a 1/pi factor; compare `gimp_dmrg_real`, not Matsubara
+lattice G. The paper uses optimized ED and real-pole self-consistency, whereas
+this workflow uses DMRG and Matsubara bath fitting. Match physics/units and check
+numerical convergence; identical bath count alone does not reproduce their method.
+
+New DMFT inputs use `LatticeGf="energy,semicircular,1"`. Suggested defaults are
+beta=128, bath-energy maximum 0.5, real grid -2 to +2 with 257 points, and eta=0.04.
+The default eta is not either Figure 2 value: select 0.005 or 0.05 explicitly.
+User-entered U, frequencies, Q and broadening are never automatically rescaled.
+`DmftTolerance` remains 1e-6. Historical runs and templates are unchanged; do not
+mix their old W=2 values with new W=1 values without converting units.
 
 ## Checks and limitations
 
