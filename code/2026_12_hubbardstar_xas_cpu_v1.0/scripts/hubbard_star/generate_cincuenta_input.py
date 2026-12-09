@@ -123,7 +123,7 @@ def bath_vector(nb, energy_max=1.0):
 
 
 def label(p):
-    return f"GHR2004StarNb{p['NumberOfBathPoints']}U{p['HubbardU']}".replace('.', 'p')
+    return f"hubbard_star_Nb{p['NumberOfBathPoints']}_U{p['HubbardU']:g}".replace('.', 'p')
 
 
 # ---------------------------------------------------------------------------
