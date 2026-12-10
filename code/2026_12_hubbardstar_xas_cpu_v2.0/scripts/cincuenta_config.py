@@ -31,16 +31,18 @@ DMRGPP_ROOT = Path(os.environ.get(
     '/Users/qqt/Library/CloudStorage/Dropbox/ORNL/Codes/dmrgpp_cincuenta',
 )).expanduser()
 
+NERSC_DEFAULT_BUILD = '/pscratch/sd/t/thomasj2/r_dmft_xas/data/dmrgpp/build_perlmutter_cpu_threads_cincuenta'
+
 CINCUENTA_EXECUTABLES = {
     'local': DMRGPP_ROOT / 'build/cincuenta/src/cincuenta',
     'cluster': None,
-    'nersc': os.environ.get('NERSC_CINCUENTA_EXE'),
+    'nersc': os.environ.get('NERSC_CINCUENTA_EXE', f'{NERSC_DEFAULT_BUILD}/cincuenta/src/cincuenta'),
 }
 CINCUENTA_PRECISION = 12
 
 DMRG_EXECUTABLE = Path(os.environ.get('DMRG_EXE', DMRGPP_ROOT / 'build/dmrg/dmrg')).expanduser()
 DMRG_PRECISION = 12
-NERSC_DMRG_EXECUTABLE = os.environ.get('NERSC_DMRG_EXE')
+NERSC_DMRG_EXECUTABLE = os.environ.get('NERSC_DMRG_EXE', f'{NERSC_DEFAULT_BUILD}/dmrg/src/dmrg')
 
 CLUSTER_SETTINGS = {
     'local': {'launcher': 'mpiexec', 'modules': [], 'account': None},
