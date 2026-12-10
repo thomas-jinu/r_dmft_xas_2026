@@ -99,6 +99,7 @@ def create_run_directory(parent_dir, run_prefix, input_text, parameters, cluster
 
         shutil.copy2(PROJECT_ROOT / 'scripts/hubbard_star/run_cincuenta.py', run_dir / 'run_cincuenta.py')
         shutil.copy2(PROJECT_ROOT / 'scripts/common/output_naming.py', run_dir / 'output_naming.py')
+        shutil.copy2(PROJECT_ROOT / 'scripts/plots/plot_lattice_g.ipynb', run_dir / 'data/plot_lattice_g.ipynb')
 
         manifest = {
             'created_utc': datetime.now(UTC).isoformat(),
