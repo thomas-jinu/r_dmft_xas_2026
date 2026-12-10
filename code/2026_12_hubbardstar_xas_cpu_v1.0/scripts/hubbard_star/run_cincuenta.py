@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Launch an already generated run with Garcia-compatible output names.
+"""Launch a generated Cincuenta run with Garcia-compatible outputs.
 
 Copied into each run directory. Usage: python3 run_cincuenta.py RANKS
-Uses srun in Slurm, otherwise MPIEXEC (default mpiexec). No job submission.
+Uses srun inside Slurm, otherwise MPIEXEC (default mpiexec).
 """
 from __future__ import annotations
 
@@ -20,183 +20,185 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-# Works both in scripts/hubbard_star/ and when copied into a run directory.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-if Path(__file__).with_name('output_naming.py').is_file():
-    # Generated run folders carry a standalone copy of the naming helper.
-    from output_naming import output_tag, tagged_path  # noqa: E402
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if (_SCRIPT_DIR / 'output_naming.py').is_file():
+    sys.path.insert(0, str(_SCRIPT_DIR))
+    from output_naming import append_tag_to_path, format_output_tag  # noqa: E402
 else:
-    from common.output_naming import output_tag, tagged_path  # noqa: E402
-
-
-# ---------------------------------------------------------------------------
-# Launch command and provenance
-# ---------------------------------------------------------------------------
+    sys.path.insert(0, str(_SCRIPT_DIR.parent))
+    from common.output_naming import append_tag_to_path, format_output_tag  # noqa: E402
 
 DATA_FILES = ('gimp_dmrg.txt', 'latticeG_dmrg.txt', 'gimp_dmrg_real.txt')
+EXISTING_OUTPUT_GUARDS = ('manifest.txt', 'launcher.log', 'cincuenta.log', *DATA_FILES)
+TRACKED_ENV_PREFIXES = ('SLURM_', 'SPACK_', 'OMP_', 'KOKKOS_', 'MKL_', 'OPENBLAS_', 'CUDA_', 'ROCR_', 'HIP_')
 
 
-def collect_data(run_dir):
-    """Move only final Green-function tables; leave native intermediates untouched.
-
-    Tables from an unsuccessful solver may be partial; manifest.txt remains the
-    authority for exit status. No missing table is fabricated.
-    """
+def collect_data_tables(run_dir: Path) -> None:
+    """Move final Green-function tables into data/ with physics + timestamp tags."""
     data_dir = run_dir / 'data'
     data_dir.mkdir(exist_ok=True)
-    sources = [run_dir/name for name in DATA_FILES if (run_dir/name).is_file()]
+
+    sources = [run_dir / name for name in DATA_FILES if (run_dir / name).is_file()]
     if not sources:
         return
-    tag = output_tag(run_dir)
-    destinations = {}
-    for source in sources:
-        destination = tagged_path(data_dir/source.name, tag)
-        if (data_dir/source.name).exists() or list(data_dir.glob(f'{source.stem}_Nbaths=*{source.suffix}')):
-            raise FileExistsError(f'Collected output already exists for {source.name}')
-        destinations[source] = destination
-    for source, destination in destinations.items():
-        source.rename(destination)
-    manifest = run_dir/'manifest.json'
-    metadata = json.loads(manifest.read_text())
-    metadata['data_output_tag'] = tag
-    metadata['data_files'] = {source.name: str(destination.relative_to(run_dir))
-                              for source, destination in destinations.items()}
-    manifest.write_text(json.dumps(metadata, indent=2)+'\n')
+
+    tag = format_output_tag(run_dir)
+    moves: dict[Path, Path] = {}
+    for src in sources:
+        dst = append_tag_to_path(data_dir / src.name, tag)
+        if (data_dir / src.name).exists() or list(data_dir.glob(f'{src.stem}_Nbaths=*{src.suffix}')):
+            raise FileExistsError(f'Collected output already exists for {src.name}')
+        moves[src] = dst
+
+    for src, dst in moves.items():
+        src.rename(dst)
+
+    manifest = run_dir / 'manifest.json'
+    meta = json.loads(manifest.read_text(encoding='utf-8'))
+    meta['data_output_tag'] = tag
+    meta['data_files'] = {src.name: str(dst.relative_to(run_dir)) for src, dst in moves.items()}
+    manifest.write_text(json.dumps(meta, indent=2) + '\n', encoding='utf-8')
 
 
-def utc_now():
+def utc_timestamp_iso() -> str:
     return datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def build_command(ranks, precision, environment):
-    if environment.get('SLURM_JOB_ID'):
-        launcher = ['srun', f'--ntasks={ranks}']
-        launcher += shlex.split(environment.get('SRUN_ARGS', ''))
+def build_mpi_command(ranks: int, precision: int, env: dict[str, str]) -> list[str]:
+    if env.get('SLURM_JOB_ID'):
+        launcher = ['srun', f'--ntasks={ranks}', *shlex.split(env.get('SRUN_ARGS', ''))]
     else:
-        launcher = [environment.get('MPIEXEC', 'mpiexec'),
-                    environment.get('MPIEXEC_NFLAG', '-n'), str(ranks)]
-    return launcher + ['./cincuenta', '-f', 'input.ain', '-p', str(precision),
-                       '-l', 'cincuenta.log']
+        launcher = [env.get('MPIEXEC', 'mpiexec'), env.get('MPIEXEC_NFLAG', '-n'), str(ranks)]
+    return [*launcher, './cincuenta', '-f', 'input.ain', '-p', str(precision), '-l', 'cincuenta.log']
 
 
-def checksum(path):
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open('rb') as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b''):
-            digest.update(block)
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
     return digest.hexdigest()
 
 
-def git_value(executable, *args):
+def query_git_metadata(exe_path: Path, *git_args: str) -> str:
     try:
         return subprocess.check_output(
-            ['git', '-C', str(executable.parent), *args],
+            ['git', '-C', str(exe_path.parent), *git_args],
             stderr=subprocess.DEVNULL, text=True,
         ).strip()
     except (OSError, subprocess.CalledProcessError):
         return 'unavailable'
 
 
-# ---------------------------------------------------------------------------
-# Execution — explicit invocation only
-# ---------------------------------------------------------------------------
-
-def check_bandwidth(input_file, metadata):
-    """Reject an old W=2 input rather than silently mixing unit conventions."""
+def verify_full_bandwidth(input_file: Path, meta: dict) -> None:
+    """Reject W != 1 inputs rather than silently mixing unit conventions."""
     match = re.search(
         r'^\s*LatticeGf\s*=\s*"?energy\s*,\s*semicircular\s*,\s*([-+0-9.eE]+)',
-        input_file.read_text(), re.MULTILINE,
+        input_file.read_text(encoding='utf-8'), re.MULTILINE,
     )
     if not match or not math.isclose(float(match[1]), 1.0):
-        raise ValueError('This CPU workflow expects full bandwidth W=1. Regenerate a consistent input/bath; do not change only LatticeGf in an old run.')
-    declared = metadata.get('energy_convention', {}).get('full_bandwidth', 1.0)
+        raise ValueError('Expected full bandwidth W=1; regenerate a consistent input/bath.')
+
+    declared = meta.get('energy_convention', {}).get('full_bandwidth', 1.0)
     if not math.isclose(float(declared), 1.0):
         raise ValueError('Manifest bandwidth is not W=1; refusing inconsistent units')
 
 
-def run(run_dir, ranks):
-    run_dir = Path(run_dir).resolve()
-    metadata = json.loads((run_dir / 'manifest.json').read_text())
-    executable = (run_dir / 'cincuenta').resolve(strict=True)
-    if not executable.is_file() or not os.access(executable, os.X_OK):
-        raise ValueError(f'Not executable: {executable}')
-    input_file = run_dir / 'input.ain'
+def has_existing_run_outputs(run_dir: Path) -> bool:
+    if any((run_dir / name).exists() for name in EXISTING_OUTPUT_GUARDS):
+        return True
+    data_dir = run_dir / 'data'
+    for name in DATA_FILES:
+        p = Path(name)
+        if (data_dir / name).exists() or list(data_dir.glob(f'{p.stem}_Nbaths=*{p.suffix}')):
+            return True
+    return False
+
+
+def launch_cincuenta_run(run_dir: Path | str, ranks: int) -> int:
+    """Execute Cincuenta in run_dir, record provenance, and collect outputs."""
+    folder = Path(run_dir).resolve()
+    meta = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
+
+    exe = (folder / 'cincuenta').resolve(strict=True)
+    if not exe.is_file() or not os.access(exe, os.X_OK):
+        raise ValueError(f'Not executable: {exe}')
+
+    input_file = folder / 'input.ain'
     if not input_file.is_file():
         raise FileNotFoundError(input_file)
-    check_bandwidth(input_file, metadata)
 
-    environment = dict(os.environ)
-    for key in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
-        environment.setdefault(key, '1')
-    command = build_command(ranks, metadata['precision'], environment)
+    verify_full_bandwidth(input_file, meta)
 
-    # Exclusive creation also prevents two launchers using one run directory.
-    # Never overwrite a previous run's logs or silently restart a calculation.
-    if any((run_dir / name).exists() for name in (
-        'manifest.txt', 'launcher.log', 'cincuenta.log', 'gimp_dmrg.txt',
-        'latticeG_dmrg.txt', 'gimp_dmrg_real.txt',
-    )) or any((run_dir / 'data' / name).exists() or
-              list((run_dir/'data').glob(f'{Path(name).stem}_Nbaths=*{Path(name).suffix}'))
-              for name in DATA_FILES):
+    env = dict(os.environ)
+    for var in ('OMP_NUM_THREADS', 'KOKKOS_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
+        env.setdefault(var, '1')
+
+    command = build_mpi_command(ranks, meta['precision'], env)
+
+    if has_existing_run_outputs(folder):
         raise FileExistsError('Run outputs already exist; generate a fresh run folder')
 
-    with (run_dir / 'manifest.txt').open('x', encoding='utf-8') as manifest:
-        fields = {
-            'case': run_dir.name,
+    with (folder / 'manifest.txt').open('x', encoding='utf-8') as manifest:
+        header = {
+            'case': folder.name,
             'ranks': ranks,
             'full_bandwidth': 1.0,
             'energy_unit': 'W',
-            'utc_start': utc_now(),
+            'utc_start': utc_timestamp_iso(),
             'hostname': socket.gethostname(),
-            'repo_root': git_value(executable, 'rev-parse', '--show-toplevel'),
-            'git_commit': git_value(executable, 'rev-parse', 'HEAD'),
-            'git_describe': git_value(executable, 'describe', '--always', '--dirty'),
-            'executable': executable,
+            'repo_root': query_git_metadata(exe, 'rev-parse', '--show-toplevel'),
+            'git_commit': query_git_metadata(exe, 'rev-parse', 'HEAD'),
+            'git_describe': query_git_metadata(exe, 'describe', '--always', '--dirty'),
+            'executable': exe,
             'command': shlex.join(command),
         }
-        for key, value in fields.items():
-            manifest.write(f'{key}={value}\n')
-        for path in (executable, input_file):
-            manifest.write(f'{checksum(path)}  {path}\n')
-        for key, value in sorted(environment.items()):
-            if key.startswith(('SLURM_', 'SPACK_', 'OMP_', 'MKL_', 'OPENBLAS_', 'CUDA_', 'ROCR_', 'HIP_')):
-                manifest.write(f'{key}={value}\n')
+        for key, val in header.items():
+            manifest.write(f'{key}={val}\n')
+        for path in (exe, input_file):
+            manifest.write(f'{sha256_file(path)}  {path}\n')
+        for key, val in sorted(env.items()):
+            if key.startswith(TRACKED_ENV_PREFIXES):
+                manifest.write(f'{key}={val}\n')
         manifest.flush()
 
         start = time.monotonic()
         status = 1
         try:
-            with (run_dir / 'launcher.log').open('x', encoding='utf-8') as log:
-                # Keep the log complete: no terminal-output filtering is applied.
+            with (folder / 'launcher.log').open('x', encoding='utf-8') as log:
                 with subprocess.Popen(
-                    command, cwd=run_dir, env=environment,
+                    command, cwd=folder, env=env,
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, errors='replace',
-                ) as process:
-                    for line in process.stdout:
+                ) as proc:
+                    assert proc.stdout is not None
+                    for line in proc.stdout:
                         log.write(line)
                         log.flush()
                         print(line, end='', flush=True)
-                    status = process.wait()
-            collect_data(run_dir)
+                    status = proc.wait()
+
+            collect_data_tables(folder)
         except BaseException:
             status = status or 1
             raise
         finally:
-            manifest.write(f'utc_end={utc_now()}\n')
-            manifest.write(f'elapsed_seconds={int(time.monotonic()-start)}\n')
+            manifest.write(f'utc_end={utc_timestamp_iso()}\n')
+            manifest.write(f'elapsed_seconds={int(time.monotonic() - start)}\n')
             manifest.write(f'exit_status={status}\n')
+
     return status if status >= 0 else 128 - status
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ranks', type=int, help='positive MPI rank count')
     args = parser.parse_args()
     if args.ranks < 1:
         parser.error('ranks must be positive')
+
     try:
-        return run(Path(__file__).resolve().parent, args.ranks)
+        return launch_cincuenta_run(Path(__file__).resolve().parent, args.ranks)
     except (OSError, ValueError) as exc:
         print(f'Error: {exc}', file=sys.stderr)
         return 1

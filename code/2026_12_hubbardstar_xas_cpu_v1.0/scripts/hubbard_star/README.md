@@ -20,5 +20,4 @@ executes the solver. Configure the binary in `scripts/cincuenta_config.py` or
 via `CINCUENTA_EXE`. For NERSC, `--cluster nersc` generates batch scripts and
 `--submit` additionally calls sbatch. XAS uses `run_xas.py` for a rolling queue
 of at most `--ntasks` frequencies, with completion-aware resumption. See
-[NERSC_WORKFLOW.md](../NERSC_WORKFLOW.md), [WORKFLOW.md](../WORKFLOW.md)
-and the [developer validation notes](../developer/VALIDATION.md).
+[NERSC_WORKFLOW.md](../NERSC_WORKFLOW.md) and [WORKFLOW.md](../WORKFLOW.md).

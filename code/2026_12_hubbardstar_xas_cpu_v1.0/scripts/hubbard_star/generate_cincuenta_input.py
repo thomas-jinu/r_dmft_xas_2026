@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """Generate a centered, half-filled Cincuenta star-DMFT input from CLI values.
 
-Example: generate_cincuenta_input.py 3,11,31 1.25 --matsubaras 64 --cv-kept-states 300
-No prompts or solver execution. --cluster nersc writes a batch script;
---submit explicitly submits it. See --help for every parameter.
-Fixed: Bethe full bandwidth W=1 (D=0.5), ChemicalPotential=0, impurity site 0, DMRG solver,
-particleholesymmetric fit, equal half-filled spin sectors and reference solver flags.
+Example:
+  generate_cincuenta_input.py 3,11,31 1.25 --matsubaras 64 --cv-kept-states 300
 """
 from __future__ import annotations
 
@@ -18,313 +15,290 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from cincuenta_config import (  # noqa: E402
-    DEFAULT_REAL_AXIS_ETA, FULL_BANDWIDTH, RUNS_DIR, create_run,
+    DEFAULT_REAL_AXIS_ETA, FULL_BANDWIDTH, RUNS_DIR, create_run_directory,
 )
 from common.nersc_workflow import (  # noqa: E402
-    add_batch_arguments, submit_batch, validate_batch_args, write_dmft_batch,
+    add_batch_arguments, submit_batch_script, validate_batch_args, write_dmft_batch_script,
 )
 
-# ---------------------------------------------------------------------------
-# Suggested defaults — independent of bath size, not presets
-# ---------------------------------------------------------------------------
 
-def defaults(nb=11, u=1.25):
-    """Editable suggestions only; changing Nb does not select other settings."""
-    if type(nb) is not int or nb < 3 or nb % 2 == 0:
-        raise ValueError("NumberOfBathPoints must be an odd integer >=3")
+def default_parameters(num_baths: int = 11, hubbard_u: float = 1.25) -> dict:
+    """Editable defaults; changing Nb never selects solver presets."""
+    if type(num_baths) is not int or num_baths < 3 or num_baths % 2 == 0:
+        raise ValueError('NumberOfBathPoints must be an odd integer >= 3')
+
     return {
         # Model and DMFT self-consistency.
-        "NumberOfBathPoints": nb,
-        "HubbardU": u,
-        "FicticiousBeta": 128.0,
-        "Matsubaras": 64,
-        "DmftNumberOfIterations": 15,
-        "DmftTolerance": 1e-6,
+        'NumberOfBathPoints': num_baths,
+        'HubbardU': hubbard_u,
+        'FicticiousBeta': 128.0,
+        'Matsubaras': 64,
+        'DmftNumberOfIterations': 15,
+        'DmftTolerance': 1e-6,
 
         # Ground-state and correction-vector sweeps.
-        "InfiniteLoopKeptStates": 300,
-        "GsSweeps": 3,
-        "GsKeptStates": 300,
-        "CvSweeps": 5,
-        "CvKeptStates": 300,
+        'InfiniteLoopKeptStates': 300,
+        'GsSweeps': 3,
+        'GsKeptStates': 300,
+        'CvSweeps': 5,
+        'CvKeptStates': 300,
 
         # Bath fitting.
-        "MinParamsDelta": 0.01,
-        "MinParamsMaxIter": 10000,
-        "MinParamsDelta2": 0.01,
-        "MinParamsTolerance": 1e-6,
-        "MinParamsVerbose": 0,
+        'MinParamsDelta': 0.01,
+        'MinParamsMaxIter': 10000,
+        'MinParamsDelta2': 0.01,
+        'MinParamsTolerance': 1e-6,
+        'MinParamsVerbose': 0,
 
         # Real-axis grid and Lanczos solver.
-        "OmegaBegin": -2.0,
-        "OmegaTotal": 257,
-        "OmegaStep": 0.015625,
-        "OmegaDelta": DEFAULT_REAL_AXIS_ETA,
-        "TridiagSteps": 300,
-        "TridiagEps": 1e-9,
-        "TruncationTolerance": "1e-10,100",
-        "CorrectionVectorEta": 0.0,
-        "GsWeight": 0.1,
-        "BathEnergyMax": FULL_BANDWIDTH / 2,
+        'OmegaBegin': -2.0,
+        'OmegaTotal': 257,
+        'OmegaStep': 0.015625,
+        'OmegaDelta': DEFAULT_REAL_AXIS_ETA,
+        'TridiagSteps': 300,
+        'TridiagEps': 1e-9,
+        'TruncationTolerance': '1e-10,100',
+        'CorrectionVectorEta': 0.0,
+        'GsWeight': 0.1,
+        'BathEnergyMax': FULL_BANDWIDTH / 2,
     }
 
 
-# ---------------------------------------------------------------------------
-# Parameter validation
-# ---------------------------------------------------------------------------
+def validate_parameters(params: dict) -> None:
+    """Reject unsupported physics, unsafe strings, and out-of-range values."""
+    schema = default_parameters()
+    if set(params) != set(schema):
+        raise ValueError('Parameter keys do not match the supported schema')
 
-def validate(p):
-    """Reject unsupported physics, unsafe strings and invalid numeric ranges."""
-    schema = defaults()
-    if set(p) != set(schema):
-        raise ValueError("parameter keys do not match the supported schema")
-    for key, default in schema.items():
-        value = p[key]
-        if isinstance(default, int):
-            if type(value) is not int or value < (0 if key == 'MinParamsVerbose' else 1):
-                raise ValueError(f"{key} must be an integer >= {'0' if key == 'MinParamsVerbose' else '1'}")
-        elif isinstance(default, float):
-            if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
-                raise ValueError(f"{key} must be finite")
+    for key, default_val in schema.items():
+        val = params[key]
+        if isinstance(default_val, int):
+            min_val = 0 if key == 'MinParamsVerbose' else 1
+            if type(val) is not int or val < min_val:
+                raise ValueError(f'{key} must be an integer >= {min_val}')
+        elif isinstance(default_val, float):
+            if isinstance(val, bool) or not isinstance(val, (float, int)) or not math.isfinite(val):
+                raise ValueError(f'{key} must be finite')
             if key in {'HubbardU', 'CorrectionVectorEta'}:
-                if value < 0:
-                    raise ValueError(f"{key} must be nonnegative")
+                if val < 0:
+                    raise ValueError(f'{key} must be nonnegative')
             elif key == 'GsWeight':
-                if not 0 < value < 1:
-                    raise ValueError("GsWeight must lie strictly between 0 and 1")
-            elif key != 'OmegaBegin' and value <= 0:
-                raise ValueError(f"{key} must be positive")
-    if p['NumberOfBathPoints'] < 3 or p['NumberOfBathPoints'] % 2 == 0:
-        raise ValueError("NumberOfBathPoints must be odd and >=3 for this half-filled equal-spin workflow")
-    trunc = p['TruncationTolerance']
+                if not 0 < val < 1:
+                    raise ValueError('GsWeight must lie strictly between 0 and 1')
+            elif key != 'OmegaBegin' and val <= 0:
+                raise ValueError(f'{key} must be positive')
+
+    num_baths = params['NumberOfBathPoints']
+    if num_baths < 3 or num_baths % 2 == 0:
+        raise ValueError('NumberOfBathPoints must be odd and >= 3')
+
+    trunc = params['TruncationTolerance']
     if not isinstance(trunc, str) or not re.fullmatch(r'[0-9.eE+\-]+,[1-9][0-9]*', trunc):
-        raise ValueError('TruncationTolerance must have the form positive_tolerance,positive_min_states')
-    tol = float(trunc.split(',')[0])
+        raise ValueError('TruncationTolerance must have the form tolerance,min_states')
+    try:
+        tol = float(trunc.split(',')[0])
+    except ValueError as exc:
+        raise ValueError('TruncationTolerance tolerance must be a valid float') from exc
     if not math.isfinite(tol) or not 0 < tol < 1:
         raise ValueError('TruncationTolerance tolerance must lie between 0 and 1')
-    if p['OmegaTotal'] < 2:
-        raise ValueError('OmegaTotal must be >=2')
+
+    if params['OmegaTotal'] < 2:
+        raise ValueError('OmegaTotal must be >= 2')
 
 
-# ---------------------------------------------------------------------------
-# Particle-hole-symmetric bath initialization
-# ---------------------------------------------------------------------------
-
-def bath_vector(nb, energy_max=FULL_BANDWIDTH/2):
-    """Independent V (zero-site V last), then positive energies.
-
-    AndersonFunction.h expands V[0:m] twice and V[m] once, and energies
-    to (+e[0:m],0,-e[0:m]); m=(Nb-1)/2. Thus Nb*V^2=(W/4)^2=1/16.
-    """
-    if type(nb) is not int or nb < 3 or nb % 2 == 0:
-        raise ValueError('bath count must be odd and >=3')
+def build_initial_bath_vector(num_baths: int, energy_max: float = FULL_BANDWIDTH / 2) -> list[float]:
+    """Independent V (zero-site V last), then positive energies; Nb * V^2 = 1/16."""
+    if type(num_baths) is not int or num_baths < 3 or num_baths % 2 == 0:
+        raise ValueError('Bath count must be odd and >= 3')
     if not math.isfinite(energy_max) or energy_max <= 0:
-        raise ValueError('maximum bath energy must be positive and finite')
-    m = (nb - 1) // 2
-    hybridization = FULL_BANDWIDTH / (4 * math.sqrt(nb))
-    return [hybridization] * (m + 1) + [energy_max * (i / m) for i in range(1, m + 1)]
+        raise ValueError('Maximum bath energy must be positive and finite')
+
+    half = (num_baths - 1) // 2
+    v = FULL_BANDWIDTH / (4 * math.sqrt(num_baths))
+    return [v] * (half + 1) + [energy_max * (i / half) for i in range(1, half + 1)]
 
 
-def label(p):
-    return f"hubbard_star_Nb{p['NumberOfBathPoints']}_U{p['HubbardU']:g}".replace('.', 'p')
+def format_run_label(params: dict) -> str:
+    return f"hubbard_star_Nb{params['NumberOfBathPoints']}_U{params['HubbardU']:g}".replace('.', 'p')
 
 
-# ---------------------------------------------------------------------------
-# Cincuenta input text
-# ---------------------------------------------------------------------------
+def render_cincuenta_input(params: dict) -> str:
+    """Build the Ainur input file in explicit parameter blocks."""
+    validate_parameters(params)
 
-def render(p):
-    """Build the Ainur input in explicit, readable parameter blocks."""
-    validate(p)
+    bath = build_initial_bath_vector(params['NumberOfBathPoints'], params['BathEnergyMax'])
+    bath_text = ','.join(format(v, '.17g') for v in bath)
+    electrons = (params['NumberOfBathPoints'] + 1) // 2
+    run_label = format_run_label(params)
 
-    bath = bath_vector(p["NumberOfBathPoints"], p["BathEnergyMax"])
-    bath_text = ",".join(format(value, ".17g") for value in bath)
-    electrons = (p["NumberOfBathPoints"] + 1) // 2
-    run_name = label(p)
-
-    gs_rows = ",".join(
-        f"[@auto,{p['GsKeptStates']},0]" for _ in range(p["GsSweeps"])
-    )
-    cv_rows = ",".join(
-        f"[@auto,{p['CvKeptStates']},2]" for _ in range(p["CvSweeps"])
-    )
+    gs_rows = ','.join(f"[@auto,{params['GsKeptStates']},0]" for _ in range(params['GsSweeps']))
+    cv_rows = ','.join(f"[@auto,{params['CvKeptStates']},2]" for _ in range(params['CvSweeps']))
 
     return f'''##Ainur1.0
 
 # --- Model and DMFT parameters ---
-FicticiousBeta={p['FicticiousBeta']:.17g};
+FicticiousBeta={params['FicticiousBeta']:.17g};
 ChemicalPotential=0.;
-Matsubaras={p['Matsubaras']};
+Matsubaras={params['Matsubaras']};
 # Full bandwidth W=1; half-bandwidth D=0.5; Bethe hopping t=0.25.
 LatticeGf="energy,semicircular,{FULL_BANDWIDTH:g}";
-NumberOfBathPoints={p['NumberOfBathPoints']};
-DmftNumberOfIterations={p['DmftNumberOfIterations']};
-DmftTolerance={p['DmftTolerance']:.17g};
+NumberOfBathPoints={params['NumberOfBathPoints']};
+DmftNumberOfIterations={params['DmftNumberOfIterations']};
+DmftTolerance={params['DmftTolerance']:.17g};
 ImpuritySolver="dmrg";
 
 # --- Particle-hole-symmetric bath and fitting ---
 FitOptions=particleholesymmetric;
 vector InitBathVector=[{bath_text}];
-MinParamsDelta={p['MinParamsDelta']:.17g};
-MinParamsMaxIter={p['MinParamsMaxIter']};
-MinParamsDelta2={p['MinParamsDelta2']:.17g};
-MinParamsTolerance={p['MinParamsTolerance']:.17g};
-MinParamsVerbose={p['MinParamsVerbose']};
+MinParamsDelta={params['MinParamsDelta']:.17g};
+MinParamsMaxIter={params['MinParamsMaxIter']};
+MinParamsDelta2={params['MinParamsDelta2']:.17g};
+MinParamsTolerance={params['MinParamsTolerance']:.17g};
+MinParamsVerbose={params['MinParamsVerbose']};
 
 # --- Impurity and Fock-space parameters ---
 int ImpuritySite=0;
-real HubbardU={p['HubbardU']:.17g};
+real HubbardU={params['HubbardU']:.17g};
 TargetElectronsUp={electrons};
 TargetElectronsDown={electrons};
 
 # --- DMRG solver and sweep schedules ---
 SolverOptions=BatchedGemm,doNotCheckDmEigs;
-RootOutputname="{run_name}";
-InfiniteLoopKeptStates={p['InfiniteLoopKeptStates']};
+RootOutputname="{run_label}";
+InfiniteLoopKeptStates={params['InfiniteLoopKeptStates']};
 matrix FiniteLoopsGs=[{gs_rows}];
 matrix FiniteLoopsOmega=[{cv_rows}];
-TruncationTolerance="{p['TruncationTolerance']}";
-CorrectionVectorEta={p['CorrectionVectorEta']:.17g};
-GsWeight={p['GsWeight']:.17g};
+TruncationTolerance="{params['TruncationTolerance']}";
+CorrectionVectorEta={params['CorrectionVectorEta']:.17g};
+GsWeight={params['GsWeight']:.17g};
 
 # --- Real-axis grid and Lanczos parameters ---
-real OmegaBegin={p['OmegaBegin']:.17g};
-integer OmegaTotal={p['OmegaTotal']};
-real OmegaStep={p['OmegaStep']:.17g};
-real OmegaDelta={p['OmegaDelta']:.17g};
-integer TridiagSteps={p['TridiagSteps']};
-real TridiagEps={p['TridiagEps']:.17g};
+real OmegaBegin={params['OmegaBegin']:.17g};
+integer OmegaTotal={params['OmegaTotal']};
+real OmegaStep={params['OmegaStep']:.17g};
+real OmegaDelta={params['OmegaDelta']:.17g};
+integer TridiagSteps={params['TridiagSteps']};
+real TridiagEps={params['TridiagEps']:.17g};
 '''
 
 
-# ---------------------------------------------------------------------------
-# Parameter help
-# ---------------------------------------------------------------------------
-
-# Explanations and suggested defaults are displayed only by --help.
 PARAMETER_HELP = {
-    "NumberOfBathPoints": "Number of bath sites, excluding the impurity. This workflow requires odd Nb>=3 for equal-spin half filling. Total sites = Nb+1.",
-    "HubbardU": "Repulsive impurity interaction in units of full bandwidth W=1 (D=0.5, t=0.25). Used as entered, without automatic conversion. Must be nonnegative.",
-    "FicticiousBeta": "Fictitious inverse temperature in inverse-W units: omega_n=(2n+1)*pi/beta. Positive; default 128 preserves the old grid relative to bandwidth. Not a finite-temperature DMRG calculation.",
-    "Matsubaras": "Number of positive Matsubara frequencies used in the DMFT fit. The output grid also contains their negative partners. Positive integer.",
-    "DmftNumberOfIterations": "Maximum number of DMFT self-consistency iterations. A positive limit, not a guarantee of convergence.",
-    "DmftTolerance": "Positive stopping threshold for the mean-squared self-energy change, in W^2 units. Not an RMS or relative error. This numerical choice is not a Figure 2 ED setting.",
-    "InfiniteLoopKeptStates": "Number of states kept during DMRG infinite-system initialization. Positive integer; distinct from finite-sweep states.",
-    "GsSweeps": "Number of finite-loop entries for the ground-state solve. Each generated entry uses @auto length and flag 0. Positive integer.",
-    "GsKeptStates": "Number of DMRG states kept in each ground-state finite-loop entry. Larger values typically increase accuracy, memory and cost.",
-    "CvSweeps": "Number of finite-loop entries for each correction-vector solve, using @auto length and flag 2. Positive integer; convergence must be checked.",
-    "CvKeptStates": "Number of states kept in each correction-vector finite-loop entry. Independent of the ground-state setting; positive integer.",
-    "MinParamsDelta": "Positive initial minimizer step for fitting the discrete bath to the DMFT target. This is a fit-control parameter, not spectral broadening.",
-    "MinParamsMaxIter": "Maximum number of iterations allowed in the bath-fit minimizer. Positive integer.",
-    "MinParamsDelta2": "Second positive step/control parameter supplied to Cincuenta's bath-fit minimizer. Retain a tested value unless tuning the minimizer.",
-    "MinParamsTolerance": "Positive convergence tolerance supplied to the bath-fit minimizer. Separate from DmftTolerance.",
-    "MinParamsVerbose": "Nonnegative verbosity setting for the bath-fit minimizer; 0 suppresses its extra diagnostic output.",
-    "OmegaBegin": "First real-axis frequency, in W=1 energy units. Can be negative. Last frequency = OmegaBegin+(OmegaTotal-1)*OmegaStep.",
-    "OmegaTotal": "Number of real-axis frequency points. Integer >=2; includes both endpoints of the generated grid.",
-    "OmegaStep": "Positive spacing between adjacent real-axis frequencies, in W=1 energy units.",
-    "OmegaDelta": "Positive real-axis Lorentzian half-width eta in W=1 units. For Lu Fig. 2 use 0.005 (top) or 0.05 (bottom); FWHM=2*eta.",
-    "TridiagSteps": "Maximum Lanczos tridiagonalization steps supplied to the impurity solver. Positive integer.",
-    "TridiagEps": "Positive Lanczos convergence tolerance. Separate from the bath-fit, DMRG truncation and DMFT tolerances.",
-    "TruncationTolerance": "DMRG truncation control as tolerance,min_states (example: 1e-10,100), without quotes. Tolerance must be between 0 and 1; minimum states positive.",
-    "CorrectionVectorEta": "Nonnegative CorrectionVectorEta passed to the DMRG targeting machinery. Distinct from OmegaDelta; 0 retains the existing reference convention.",
-    "GsWeight": "Ground-state weight in DMRG targeting, strictly between 0 and 1. The remaining weight is available to the other targeted vectors.",
-    "BathEnergyMax": "Largest positive initial bath energy in W=1 units. Positive energies are evenly spaced up to it, then mirrored about zero. Does not change lattice bandwidth.",
+    'NumberOfBathPoints': 'Odd bath count >= 3 (or comma-separated list, e.g. 7,11,15). Total sites = Nb + 1.',
+    'HubbardU': 'Impurity U >= 0 in full-bandwidth W = 1 units (D = 0.5, t = 0.25).',
+    'FicticiousBeta': 'Fictitious inverse temperature beta > 0 in inverse-W units.',
+    'Matsubaras': 'Number of positive Matsubara frequencies for the DMFT bath fit.',
+    'DmftNumberOfIterations': 'Maximum DMFT self-consistency iterations.',
+    'DmftTolerance': 'DMFT stopping threshold for mean-squared self-energy change (W^2 units).',
+    'InfiniteLoopKeptStates': 'Kept states during DMRG infinite-system warmup.',
+    'GsSweeps': 'Ground-state finite-loop entries (@auto, flag 0).',
+    'GsKeptStates': 'Kept states per ground-state finite-loop entry.',
+    'CvSweeps': 'Correction-vector finite-loop entries (@auto, flag 2).',
+    'CvKeptStates': 'Kept states per correction-vector finite-loop entry.',
+    'MinParamsDelta': 'Initial minimizer step for bath fitting.',
+    'MinParamsMaxIter': 'Maximum bath-fit minimizer iterations.',
+    'MinParamsDelta2': 'Secondary step parameter for Cincuenta bath-fit minimizer.',
+    'MinParamsTolerance': 'Bath-fit minimizer convergence tolerance.',
+    'MinParamsVerbose': 'Bath-fit minimizer verbosity (0 = quiet).',
+    'OmegaBegin': 'First real-axis frequency (W = 1 units).',
+    'OmegaTotal': 'Number of real-axis frequency points (>= 2).',
+    'OmegaStep': 'Real-axis frequency spacing (> 0, W = 1 units).',
+    'OmegaDelta': 'Real-axis Lorentzian HWHM eta (W = 1 units; FWHM = 2*eta).',
+    'TridiagSteps': 'Maximum Lanczos tridiagonalization steps.',
+    'TridiagEps': 'Lanczos convergence tolerance.',
+    'TruncationTolerance': 'DMRG truncation as tolerance,min_states (e.g. 1e-10,100).',
+    'CorrectionVectorEta': 'DMRG targeting CorrectionVectorEta (>= 0; distinct from OmegaDelta).',
+    'GsWeight': 'Ground-state targeting weight strictly between 0 and 1.',
+    'BathEnergyMax': 'Max positive initial bath energy (W = 1 units; mirrored about 0).',
 }
 
 
-# ---------------------------------------------------------------------------
-# Command line
-# ---------------------------------------------------------------------------
-
-def option_name(key):
-    """Convert Ainur-style parameter names to readable command-line flags."""
+def parameter_to_cli_flag(key: str) -> str:
     return '--' + re.sub(r'(?<!^)(?=[A-Z])', '-', key).lower()
 
 
-def bath_list(value):
-    """One bath count or a comma-separated list; never select solver presets."""
-    text = value.strip()
-    if text.startswith('[') and text.endswith(']'):
-        text = text[1:-1]
+def parse_bath_count_list(raw_value: str) -> list[int]:
+    cleaned = raw_value.strip().strip('[]')
     try:
-        values = [int(item.strip()) for item in text.split(',')]
-        for nb in values:
-            defaults(nb)  # Validate every count before creating any folders.
+        counts = [int(item.strip()) for item in cleaned.split(',')]
+        for nb in counts:
+            default_parameters(nb)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError('Use odd bath counts >=3, e.g. 7,11,15') from exc
-    if len(set(values)) != len(values):
+        raise argparse.ArgumentTypeError('Use odd bath counts >= 3, e.g. 7,11,15') from exc
+    if len(set(counts)) != len(counts):
         raise argparse.ArgumentTypeError('Bath counts must be unique')
-    return values
+    return counts
 
 
-def parse_args_input(argv=None):
-    """Read model values and optional solver controls without interactive input."""
+def parse_cli_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description=__doc__,
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument('NumberOfBathPoints', type=bath_list,
-                        help=PARAMETER_HELP['NumberOfBathPoints'] + ' Accepts one count or a comma-separated list: 7,11,15.')
+    parser.add_argument('NumberOfBathPoints', type=parse_bath_count_list,
+                        help=PARAMETER_HELP['NumberOfBathPoints'])
     parser.add_argument('HubbardU', type=float, help=PARAMETER_HELP['HubbardU'])
-    parameters = parser.add_argument_group('Cincuenta parameters (independent defaults)')
-    for key, value in defaults().items():
-        if key in ('NumberOfBathPoints', 'HubbardU'):
-            continue
-        parameters.add_argument(
-            option_name(key), dest=key, type=type(value), default=value,
-            help=PARAMETER_HELP[key],
-        )
-    parser.add_argument(
-        "--output-dir", type=Path, default=RUNS_DIR,
-        help="run parent (default: project root, or RUNS_DIR)",
-    )
+
+    param_group = parser.add_argument_group('Cincuenta parameters (independent defaults)')
+    for key, val in default_parameters().items():
+        if key not in ('NumberOfBathPoints', 'HubbardU'):
+            param_group.add_argument(
+                parameter_to_cli_flag(key), dest=key, type=type(val), default=val,
+                help=PARAMETER_HELP[key],
+            )
+
+    parser.add_argument('--output-dir', type=Path, default=RUNS_DIR,
+                        help='run parent directory (default: project root or RUNS_DIR)')
     add_batch_arguments(parser)
+
     args = parser.parse_args(argv)
     try:
+        schema_keys = default_parameters()
         for nb in args.NumberOfBathPoints:
-            parameters = {key: getattr(args, key) for key in defaults()}
-            parameters['NumberOfBathPoints'] = nb
-            validate(parameters)
+            params = {key: getattr(args, key) for key in schema_keys}
+            params['NumberOfBathPoints'] = nb
+            validate_parameters(params)
         validate_batch_args(args)
     except ValueError as exc:
         parser.error(str(exc))
+
     return args
 
 
-# ---------------------------------------------------------------------------
-# Run-folder generation — no execution or submission
-# ---------------------------------------------------------------------------
+def main() -> int:
+    args = parse_cli_args()
+    schema_keys = default_parameters()
 
-def main():
-    """Validate CLI parameters and generate a new run folder; never run the solver."""
-    args = parse_args_input()
     try:
-        batches = []
+        batches: list[Path] = []
         for nb in args.NumberOfBathPoints:
-            p = {key: getattr(args, key) for key in defaults()}
-            p['NumberOfBathPoints'] = nb
-            text = render(p)
-            print('\nGenerated input preview:\n' + text)
-            print('Initial bath:', bath_vector(nb, p['BathEnergyMax']))
-            print('W=1, D=0.5: expanded sum(V_i^2)=1/16; energies mirrored about zero.')
-            print(f"Real grid ends at {p['OmegaBegin'] + (p['OmegaTotal']-1)*p['OmegaStep']:g}.")
-            run_name = f"Star_Nbaths={nb}_U={p['HubbardU']:g}"
-            run = create_run(args.output_dir, run_name, text, p, args.cluster)
-            print(f'Created: {run}\nInput: input.ain\nExecutable: cincuenta (relative symlink)')
+            params = {key: getattr(args, key) for key in schema_keys}
+            params['NumberOfBathPoints'] = nb
+
+            input_text = render_cincuenta_input(params)
+            omega_end = params['OmegaBegin'] + (params['OmegaTotal'] - 1) * params['OmegaStep']
+
+            print('\nGenerated input preview:\n' + input_text)
+            print('Initial bath:', build_initial_bath_vector(nb, params['BathEnergyMax']))
+            print(f'W=1, D=0.5: sum(V_i^2)=1/16; real grid ends at {omega_end:g}.')
+
+            run_prefix = f"Star_Nbaths={nb}_U={params['HubbardU']:g}"
+            run_dir = create_run_directory(args.output_dir, run_prefix, input_text, params, args.cluster)
+            print(f'Created: {run_dir}')
+
             if args.cluster == 'nersc':
-                batch = write_dmft_batch(run, args)
+                batch = write_dmft_batch_script(run_dir, args)
                 batches.append(batch)
                 print(f'Wrote NERSC batch script: {batch}')
             else:
-                print('Generation only. Run from that folder: python3 run_cincuenta.py RANKS')
-        # Generate all requested folders before submitting any jobs.
+                print('Run from that folder: python3 run_cincuenta.py RANKS')
+
         if args.submit:
             for batch in batches:
-                submit_batch(batch)
+                submit_batch_script(batch)
         elif batches:
-            print('Generated only. Submit from each run folder: sbatch batch_dmft.slurm')
-        print('MPI output: cincuenta.log, launcher.log and manifest.txt.')
+            print('Submit from each run folder: sbatch batch_dmft.slurm')
+
         return 0
+
     except (ValueError, OSError, EOFError, subprocess.CalledProcessError) as exc:
         print(f'Error: {exc}', file=sys.stderr)
         return 1

@@ -32,7 +32,7 @@ with flags or `NERSC_ACCOUNT` / `NERSC_QOS`.
 
 ```bash
 python3 scripts/hubbard_star/generate_cincuenta_input.py 3,11,31 1.25 \
-  --cluster nersc --nodes 1 --ntasks 32 --cpus-per-task 1 \
+  --cluster nersc --nodes 1 --ntasks 32 --cpus-per-task 2 --threads-per-task 1 \
   --walltime 02:00:00 --account m5228 --qos regular \
   --submit
 ```
@@ -82,9 +82,12 @@ At most `--ntasks` frequencies run concurrently. As soon as one completes, its
 slot takes the next pending frequency—there is no wait for an entire wave of
 frequencies. This is **one Slurm allocation**, not a job array and not one sbatch
 submission per frequency. Steps can be placed across all allocated nodes.
-`OMP_NUM_THREADS=C`; OpenBLAS/MKL default to one thread to avoid nested threading.
-CPU fit checks assume 256 logical CPUs per Perlmutter CPU node, without a no-SMT
-hint; adjust the shared config if the target resource policy differs.
+`OMP_NUM_THREADS=T` and `KOKKOS_NUM_THREADS=T` (where `T` is `--threads-per-task`,
+defaulting to `cpus-per-task // 2` on NERSC); OpenBLAS/MKL default to one thread
+to avoid nested threading.
+CPU fit checks assume 128 physical cores / 256 logical CPUs per Perlmutter CPU
+node: `--cpus-per-task` must be an even integer (2 logical CPUs per physical core
+for `--cpu-bind=cores`), and `--threads-per-task` cannot exceed `cpus-per-task // 2`.
 
 ## Completion, errors and resumption
 

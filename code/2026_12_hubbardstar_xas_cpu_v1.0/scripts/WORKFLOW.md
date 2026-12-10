@@ -198,7 +198,5 @@ mix their old W=2 values with new W=1 values without converting units.
 python3 scripts/hubbard_star/generate_cincuenta_input.py --help
 ```
 
-See [developer/VALIDATION.md](developer/VALIDATION.md) for the audit, checks performed, and remaining
-validation. The archived 33-test suite was exercised against this version's
-scripts in a temporary test layout; no tests or generated outputs are bundled.
+No tests or generated outputs are bundled in this scripts-only snapshot.
 No production calculations or changes to the existing `dmrgpp` tree are needed.
