@@ -36,13 +36,13 @@ NERSC_DEFAULT_BUILD = '/pscratch/sd/t/thomasj2/r_dmft_xas/data/dmrgpp/build_perl
 CINCUENTA_EXECUTABLES = {
     'local': DMRGPP_ROOT / 'build/cincuenta/src/cincuenta',
     'cluster': None,
-    'nersc': os.environ.get('NERSC_CINCUENTA_EXE', f'{NERSC_DEFAULT_BUILD}/cincuenta/src/cincuenta'),
+    'nersc': os.environ.get('NERSC_CINCUENTA_EXE') or f'{NERSC_DEFAULT_BUILD}/cincuenta/src/cincuenta',
 }
 CINCUENTA_PRECISION = 12
 
-DMRG_EXECUTABLE = Path(os.environ.get('DMRG_EXE', DMRGPP_ROOT / 'build/dmrg/dmrg')).expanduser()
+DMRG_EXECUTABLE = Path(os.environ.get('DMRG_EXE') or DMRGPP_ROOT / 'build/dmrg/dmrg').expanduser()
 DMRG_PRECISION = 12
-NERSC_DMRG_EXECUTABLE = os.environ.get('NERSC_DMRG_EXE', f'{NERSC_DEFAULT_BUILD}/dmrg/src/dmrg')
+NERSC_DMRG_EXECUTABLE = os.environ.get('NERSC_DMRG_EXE') or f'{NERSC_DEFAULT_BUILD}/dmrg/dmrg'
 
 CLUSTER_SETTINGS = {
     'local': {'launcher': 'mpiexec', 'modules': [], 'account': None},
