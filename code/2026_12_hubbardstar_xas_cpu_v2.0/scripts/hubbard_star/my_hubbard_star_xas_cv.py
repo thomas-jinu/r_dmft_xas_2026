@@ -254,6 +254,10 @@ def generate_xas_directory(args) -> tuple[Path, dict]:
     try:
         (xas_dir / 'data').mkdir()
         shutil.copy2(Path(__file__).with_name('run_xas.py'), xas_dir / 'run_xas.py')
+        shutil.copy2(
+            Path(__file__).resolve().parent.parent / 'plots/plot_xas.ipynb',
+            xas_dir / 'data/plot_xas.ipynb',
+        )
         (xas_dir / 'testout.ain').write_text(source_text, encoding='utf-8')
         (xas_dir / 'dmrg').symlink_to(os.path.relpath(exe, xas_dir))
         (xas_dir / 'gs.hd5').symlink_to(os.path.relpath(checkpoint, xas_dir))
