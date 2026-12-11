@@ -14,9 +14,13 @@ and regression tests remain in the unversioned sibling directory. Use
 - **`--init-bath-from PATH`** in `generate_cincuenta_input.py`: warm-start
   `InitBathVector` from a previous converged run folder or `testout.ain` (same $N_b$,
   $W = 1$) for adiabatic continuation in $U$ near the Mott transition.
-- **`scripts/post_process/dmft_check.py`**: quick post-run health check reporting
-  `exit_status`, DMFT convergence status, real-axis spectral weight sum rule, and
-  particle–hole symmetry error.
+- **`output/` folder with automatic convergence reports:** replaces `data/` for
+  DMFT runs. `run_cincuenta.py` collects tagged Green-function tables into `output/`
+  and automatically writes `output/convergence_report_<tag>.{txt,json}` with DMFT
+  self-energy error history, bath $\sum V_i^2$ vs. $1/16$, spectral sum rule, and
+  particle–hole symmetry diagnostics, alongside a ready-to-run `output/plot_lattice_g.ipynb`.
+- **`scripts/post_process/dmft_check.py`**: standalone version of the same
+  convergence and physics check (supports both `output/` and older `data/` runs).
 - **Perlmutter CPU binding & Kokkos threads**: `--threads-per-task` (defaulting to
   `cpus-per-task // 2` on NERSC), `KOKKOS_NUM_THREADS` exported alongside
   `OMP_NUM_THREADS`, and validation enforcing even `--cpus-per-task` on `--cluster nersc`.
@@ -44,7 +48,8 @@ The star bath is not an exact reproduction of the paper's continued-fraction cha
   This single script contains CLI validation, model reading, core-hole shifts,
   CV input construction and folder/batch generation.
 - `scripts/post_process/xas_process.py`: extract per-frequency XAS overlaps and spectral intensity.
-- `scripts/post_process/dmft_check.py`: quick post-run DMFT convergence, sum-rule, and symmetry check.
+- `scripts/post_process/dmft_check.py`: quick post-run DMFT convergence, sum-rule, hybridization, and symmetry check.
+- `scripts/DMFT_PARAMETERS.md`: parameter-selection guide, Matsubara scaling rules, and troubleshooting checklist.
 - `scripts/plots/plot_lattice_g.ipynb`: display Re G and -Im G inline in full-bandwidth
   units; defaults to real-frequency impurity data for Figure 2 and labels standard
   filenames automatically. No images are saved; see [plots/README.md](plots/README.md).

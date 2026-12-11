@@ -34,7 +34,7 @@ def default_parameters(num_baths: int = 11, hubbard_u: float = 1.25) -> dict:
         'NumberOfBathPoints': num_baths,
         'HubbardU': hubbard_u,
         'FicticiousBeta': 128.0,
-        'Matsubaras': 64,
+        'Matsubaras': 128,
         'DmftNumberOfIterations': 15,
         'DmftTolerance': 1e-6,
 
@@ -106,6 +106,47 @@ def validate_parameters(params: dict) -> None:
 
     if params['OmegaTotal'] < 2:
         raise ValueError('OmegaTotal must be >= 2')
+
+
+def validate_fitting_parameters(params: dict) -> None:
+    """Enforce Matsubara-fit and real-grid hygiene rules to prevent bath collapse.
+
+    Checks:
+      1. 3 * Nb <= FicticiousBeta <= 20 * Nb (too large collapses sum(V^2) via 1/w_n weight;
+         too small under-resolves low-energy bath poles).
+      2. omega_max = (2 * Matsubaras - 1) * pi / beta >= max(3*W, U + 2*W).
+      3. OmegaStep <= OmegaDelta (at least one grid point per HWHM).
+    """
+    nb = params['NumberOfBathPoints']
+    beta = float(params['FicticiousBeta'])
+    matsubaras = params['Matsubaras']
+    u_val = float(params['HubbardU'])
+
+    beta_min, beta_max = 3.0 * nb, 20.0 * nb
+    if beta < beta_min or beta > beta_max:
+        raise ValueError(
+            f'FicticiousBeta={beta:g} is outside the recommended range '
+            f'[{beta_min:g}, {beta_max:g}] for Nb={nb} (sweet spot ~{6*nb}..{10*nb}; '
+            f'too large collapses sum(V^2) in Cincuenta\'s 1/w_n fit). '
+            'Adjust --ficticious-beta or pass --allow-unrecommended-fit.'
+        )
+
+    omega_max = (2 * matsubaras - 1) * math.pi / beta
+    min_omega_max = max(3.0 * FULL_BANDWIDTH, u_val + 2.0 * FULL_BANDWIDTH)
+    if omega_max < min_omega_max:
+        min_m = math.ceil((min_omega_max * beta / math.pi + 1.0) / 2.0)
+        raise ValueError(
+            f'Matsubaras={matsubaras} with FicticiousBeta={beta:g} only reaches '
+            f'omega_max={omega_max:.2f} < {min_omega_max:.2f} (need >= max(3W, U+2W)). '
+            f'Use --matsubaras >= {min_m} or pass --allow-unrecommended-fit.'
+        )
+
+    if float(params['OmegaStep']) > float(params['OmegaDelta']):
+        raise ValueError(
+            f"OmegaStep={params['OmegaStep']:g} exceeds OmegaDelta={params['OmegaDelta']:g}; "
+            'narrow peaks can fall between grid points. '
+            'Lower --omega-step or pass --allow-unrecommended-fit.'
+        )
 
 
 def build_initial_bath_vector(
@@ -349,6 +390,8 @@ def parse_cli_args(argv=None) -> argparse.Namespace:
                         help='initial bath energy spacing (quadratic clusters poles near 0 with Bethe weights)')
     parser.add_argument('--init-bath-from', type=Path, default=None,
                         help='warm-start InitBathVector from a prior run directory or testout.ain')
+    parser.add_argument('--allow-unrecommended-fit', action='store_true',
+                        help='bypass Matsubara beta/Matsubaras and OmegaStep<=OmegaDelta guards')
     parser.add_argument('--output-dir', type=Path, default=RUNS_DIR,
                         help='run parent directory (default: project root or RUNS_DIR)')
     add_batch_arguments(parser)
@@ -363,6 +406,8 @@ def parse_cli_args(argv=None) -> argparse.Namespace:
             params = {key: getattr(args, key) for key in schema_keys}
             params['NumberOfBathPoints'] = nb
             validate_parameters(params)
+            if not args.allow_unrecommended_fit:
+                validate_fitting_parameters(params)
         validate_batch_args(args)
     except ValueError as exc:
         parser.error(str(exc))

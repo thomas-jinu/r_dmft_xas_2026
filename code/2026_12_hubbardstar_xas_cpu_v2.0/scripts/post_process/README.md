@@ -2,11 +2,13 @@
 
 ## DMFT convergence & spectral check
 
+`run_cincuenta.py` automatically writes `output/convergence_report_<tag>.txt` and `.json` at the end of each DMFT run. You can also run the check manually on any run folder:
+
 ```bash
 python3 scripts/post_process/dmft_check.py /path/to/Star_Nbaths=11_U=1_...
 ```
 
-Reports `exit_status`, DMFT convergence status from `cincuenta.log`, integrated real-axis spectral weight $-\frac{1}{\pi}\int \mathrm{Im}\,G(\omega)\,d\omega$ (target `1.0`), and particle–hole symmetry error $\max_\omega |G(\omega) + G(-\omega)^*|$.
+Reports `exit_status`, DMFT convergence status and per-iteration error trajectory, bath hybridization sum $\sum V_i^2$ vs. $1/16 = 0.0625$, integrated real-axis spectral weight $-\frac{1}{\pi}\int \mathrm{Im}\,G(\omega)\,d\omega$ (target `1.0`), and particle–hole symmetry error $\max_\omega |G(\omega) + G(-\omega)^*|$.
 
 ## XAS correction-vector extraction
 

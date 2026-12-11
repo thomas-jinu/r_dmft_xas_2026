@@ -93,13 +93,14 @@ def create_run_directory(parent_dir, run_prefix, input_text, parameters, cluster
         raise FileExistsError('Unable to allocate a unique run folder')
 
     try:
-        (run_dir / 'data').mkdir()
+        (run_dir / 'output').mkdir()
         (run_dir / 'input.ain').write_text(input_text, encoding='utf-8')
         (run_dir / 'cincuenta').symlink_to(os.path.relpath(exe, run_dir))
 
         shutil.copy2(PROJECT_ROOT / 'scripts/hubbard_star/run_cincuenta.py', run_dir / 'run_cincuenta.py')
         shutil.copy2(PROJECT_ROOT / 'scripts/common/output_naming.py', run_dir / 'output_naming.py')
-        shutil.copy2(PROJECT_ROOT / 'scripts/plots/plot_lattice_g.ipynb', run_dir / 'data/plot_lattice_g.ipynb')
+        shutil.copy2(PROJECT_ROOT / 'scripts/post_process/dmft_check.py', run_dir / 'dmft_check.py')
+        shutil.copy2(PROJECT_ROOT / 'scripts/plots/plot_lattice_g.ipynb', run_dir / 'output/plot_lattice_g.ipynb')
 
         manifest = {
             'created_utc': datetime.now(UTC).isoformat(),
